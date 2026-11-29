@@ -48,3 +48,29 @@ groups:
           severity: critical
         annotations:
           summary: "PostgreSQL replication lag exceeds 64 MiB in {{ $labels.region }}"
+
+      - alert: AtlasRecoveryGateBlocked
+        expr: atlas_recovery_gate_info{status="BLOCKED"} == 1
+        for: 15s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Recovery gate blocked for {{ $labels.region }} -> {{ $labels.target }}"
+          description: "One or more recovery safety requirements are not satisfied. Automatic failover remains disabled."
+
+      - alert: AtlasRecoveryGateReadyForHumanReview
+        expr: atlas_recovery_gate_ready == 1
+        for: 15s
+        labels:
+          severity: info
+        annotations:
+          summary: "Recovery gate ready for human review: {{ $labels.region }} -> {{ $labels.target }}"
+          description: "Safety checks passed. Human approval is still required; this alert does not authorize execution."
+
+      - alert: AtlasRecoveryGateExporterScrapeFailed
+        expr: up{job="atlas-recovery-gate"} == 0
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prometheus cannot scrape the recovery-gate exporter"

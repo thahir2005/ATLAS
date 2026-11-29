@@ -110,9 +110,9 @@ func (m *metricsHandler) Update(r report) {
 				ready = 1
 			}
 
-			fmt.Fprintf(&b, "atlas_recovery_gate_ready{region=%q,target=%q} %d\\n",
+			fmt.Fprintf(&b, "atlas_recovery_gate_ready{region=%q,target=%q} %d\n",
 				gate.SourceRegion, gate.TargetRegion, ready)
-			fmt.Fprintf(&b, "atlas_recovery_gate_info{region=%q,target=%q,status=%q} 1\\n",
+			fmt.Fprintf(&b, "atlas_recovery_gate_info{region=%q,target=%q,status=%q} 1\n",
 				gate.SourceRegion, gate.TargetRegion, gate.Status)
 
 			for _, check := range gate.Checks {
@@ -120,7 +120,7 @@ func (m *metricsHandler) Update(r report) {
 				if check.Passed {
 					passed = 1
 				}
-				fmt.Fprintf(&b, "atlas_recovery_gate_check_passed{region=%q,target=%q,check=%q} %d\\n",
+				fmt.Fprintf(&b, "atlas_recovery_gate_check_passed{region=%q,target=%q,check=%q} %d\n",
 					gate.SourceRegion, gate.TargetRegion, check.Name, passed)
 			}
 		}
