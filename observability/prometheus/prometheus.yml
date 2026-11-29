@@ -13,3 +13,7 @@ scrape_configs:
   - job_name: atlas-controller
     static_configs:
       - targets: ["172.30.90.2:9090"]
+
+  - job_name: atlas-recovery-gate
+    static_configs:
+      - targets: ["172.30.90.2:9091"]
