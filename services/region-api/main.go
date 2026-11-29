@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -27,16 +28,12 @@ type DatabaseCredentials struct {
 var region string
 var version = "1.0.0"
 var dbCredentials *DatabaseCredentials
+var credentialsMu sync.RWMutex
 
-func loadVaultCredentials() error {
-	path := os.Getenv("ATLAS_DB_CREDENTIALS_FILE")
-	if path == "" {
-		return nil
-	}
-
+func readVaultCredentials(path string) (*DatabaseCredentials, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("read Vault credentials: %w", err)
+		return nil, fmt.Errorf("read Vault credentials: %w", err)
 	}
 
 	values := make(map[string]string)
@@ -54,13 +51,47 @@ func loadVaultCredentials() error {
 	}
 
 	if credentials.Username == "" || credentials.Password == "" || credentials.Environment == "" {
-		return fmt.Errorf("Vault credentials are incomplete")
+		return nil, fmt.Errorf("Vault credentials are incomplete")
 	}
 
-	dbCredentials = credentials
-	log.Printf("Vault credentials loaded successfully: username=%s environment=%s",
-		credentials.Username, credentials.Environment)
+	return credentials, nil
+}
+
+func loadVaultCredentials() error {
+	path := os.Getenv("ATLAS_DB_CREDENTIALS_FILE")
+	if path == "" {
+		return nil
+	}
+
+	credentials, err := readVaultCredentials(path)
+	if err != nil {
+		return err
+	}
+
+	credentialsMu.Lock()
+	changed := dbCredentials == nil || *dbCredentials != *credentials
+	if changed {
+		dbCredentials = credentials
+	}
+	credentialsMu.Unlock()
+
+	if changed {
+		log.Printf("Vault credentials loaded or refreshed: username=%s environment=%s",
+			credentials.Username, credentials.Environment)
+	}
+
 	return nil
+}
+
+func watchVaultCredentials(interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for range ticker.C {
+		if err := loadVaultCredentials(); err != nil {
+			log.Printf("Vault credential refresh failed; retaining last valid credentials: %v", err)
+		}
+	}
 }
 
 func respond(w http.ResponseWriter, status string) {
@@ -93,6 +124,10 @@ func main() {
 
 	if err := loadVaultCredentials(); err != nil {
 		log.Fatal(err)
+	}
+
+	if os.Getenv("ATLAS_DB_CREDENTIALS_FILE") != "" {
+		go watchVaultCredentials(2 * time.Second)
 	}
 
 	region = *regionFlag

@@ -153,6 +153,7 @@ spec:
         region: frankfurt
       annotations:
         vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/template-static-secret-render-interval: "10s"
         vault.hashicorp.com/role: "atlas-api"
         vault.hashicorp.com/agent-service-account-token-volume-name: "vault-token"
         vault.hashicorp.com/agent-inject-secret-db-creds: "atlas/data/database"
