@@ -1,0 +1,43 @@
+rule_files:
+  - atlas-alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: replication lag warning threshold
+    interval: 1m
+    input_series:
+      - series: 'atlas_database_replication_lag_bytes{region="Singapore"}'
+        values: '20000000 20000000'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: AtlasReplicationLagWarning
+        exp_alerts:
+          - exp_labels:
+              region: Singapore
+              severity: warning
+            exp_annotations:
+              summary: "PostgreSQL replication lag exceeds 16 MiB in Singapore"
+
+  - name: replication lag critical threshold
+    interval: 1m
+    input_series:
+      - series: 'atlas_database_replication_lag_bytes{region="Singapore"}'
+        values: '70000000 70000000'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: AtlasReplicationLagWarning
+        exp_alerts:
+          - exp_labels:
+              region: Singapore
+              severity: warning
+            exp_annotations:
+              summary: "PostgreSQL replication lag exceeds 16 MiB in Singapore"
+      - eval_time: 1m
+        alertname: AtlasReplicationLagCritical
+        exp_alerts:
+          - exp_labels:
+              region: Singapore
+              severity: critical
+            exp_annotations:
+              summary: "PostgreSQL replication lag exceeds 64 MiB in Singapore"

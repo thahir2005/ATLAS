@@ -32,3 +32,19 @@ groups:
           severity: critical
         annotations:
           summary: "Prometheus cannot scrape the ATLAS controller"
+
+      - alert: AtlasReplicationLagWarning
+        expr: atlas_database_replication_lag_bytes > 16777216
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "PostgreSQL replication lag exceeds 16 MiB in {{ $labels.region }}"
+
+      - alert: AtlasReplicationLagCritical
+        expr: atlas_database_replication_lag_bytes > 67108864
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL replication lag exceeds 64 MiB in {{ $labels.region }}"
