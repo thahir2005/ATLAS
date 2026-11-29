@@ -3,8 +3,11 @@ package main
 import (
 	"encoding/json"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 )
 
@@ -15,12 +18,53 @@ type Response struct {
 	Timestamp string `json:"timestamp"`
 }
 
+type DatabaseCredentials struct {
+	Username    string
+	Password    string
+	Environment string
+}
+
 var region string
 var version = "1.0.0"
+var dbCredentials *DatabaseCredentials
+
+func loadVaultCredentials() error {
+	path := os.Getenv("ATLAS_DB_CREDENTIALS_FILE")
+	if path == "" {
+		return nil
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read Vault credentials: %w", err)
+	}
+
+	values := make(map[string]string)
+	for _, line := range strings.Split(string(data), "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok {
+			values[strings.TrimSpace(key)] = strings.TrimSpace(value)
+		}
+	}
+
+	credentials := &DatabaseCredentials{
+		Username:    values["username"],
+		Password:    values["password"],
+		Environment: values["environment"],
+	}
+
+	if credentials.Username == "" || credentials.Password == "" || credentials.Environment == "" {
+		return fmt.Errorf("Vault credentials are incomplete")
+	}
+
+	dbCredentials = credentials
+	log.Printf("Vault credentials loaded successfully: username=%s environment=%s",
+		credentials.Username, credentials.Environment)
+	return nil
+}
 
 func respond(w http.ResponseWriter, status string) {
 	w.Header().Set("Content-Type", "application/json")
-
 	json.NewEncoder(w).Encode(Response{
 		Service:   "ATLAS Regional API",
 		Region:    region,
@@ -47,20 +91,21 @@ func main() {
 		return
 	}
 
+	if err := loadVaultCredentials(); err != nil {
+		log.Fatal(err)
+	}
+
 	region = *regionFlag
 
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, "running")
 	})
-
 	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, "healthy")
 	})
-
 	http.HandleFunc("/region", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, "available")
 	})
-
 	http.HandleFunc("/version", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{
@@ -76,6 +121,5 @@ func main() {
 		Addr:              *listen,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-
 	log.Fatal(server.ListenAndServe())
 }

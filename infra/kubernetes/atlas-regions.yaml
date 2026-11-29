@@ -159,6 +159,7 @@ spec:
         vault.hashicorp.com/agent-inject-template-db-creds: |
           {{- with secret "atlas/data/database" -}}
           username={{ .Data.data.username }}
+          password={{ .Data.data.password }}
           environment={{ .Data.data.environment }}
           {{- end }}
     spec:
@@ -181,6 +182,9 @@ spec:
           image: ghcr.io/thahir2005/atlas-region-api:sha-015cdc1520e5708bb8f8b35384b16c099590148d@sha256:e4f9200993d3f1c555ad836186ed336e660c6c5696e05bc721cd9cb7960216be
           imagePullPolicy: IfNotPresent
           args: ["--listen=:8080", "--region=Frankfurt"]
+          env:
+            - name: ATLAS_DB_CREDENTIALS_FILE
+              value: /vault/secrets/db-creds
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
