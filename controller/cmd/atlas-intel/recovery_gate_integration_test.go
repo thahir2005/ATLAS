@@ -98,3 +98,56 @@ func TestRecoveryGateMetricsAreExposed(t *testing.T) {
 		}
 	}
 }
+
+func TestRecoveryGateLifecycleBlockedToHumanReview(t *testing.T) {
+	input := intelligence.RecoveryGateInput{
+		Decision: intelligence.RecoveryDecision{
+			Region:                              "mumbai",
+			Classification:                      intelligence.RegionDegraded,
+			Mode:                                intelligence.DecisionModeAdvisory,
+			AutomaticFailoverAllowed:            false,
+			HumanApprovalRequiredBeforeFailover: true,
+		},
+		TargetRegion:      "singapore",
+		TargetApplication: intelligence.ApplicationHealthy,
+		TargetNetwork:     intelligence.NetworkHealthy,
+		TargetDatabase:    intelligence.DatabaseHealthy,
+	}
+
+	handler := &metricsHandler{}
+
+	assertLifecycleState := func(name string, fenced bool, wantStatus, wantReady string) {
+		t.Helper()
+		input.SourceResourceFenced = fenced
+		gate := intelligence.EvaluateRecoveryGate(input)
+
+		if gate.Status != wantStatus {
+			t.Fatalf("%s: expected %s, got %s", name, wantStatus, gate.Status)
+		}
+		if gate.ExecutionAllowed {
+			t.Fatalf("%s: execution must remain disabled", name)
+		}
+		if !gate.HumanApprovalRequired {
+			t.Fatalf("%s: human approval must remain required", name)
+		}
+
+		handler.Update(report{Regions: []regionReport{{
+			Assessment:   intelligence.RegionAssessment{Region: "mumbai"},
+			RecoveryGate: gate,
+		}}})
+
+		handler.mu.RLock()
+		metrics := handler.body
+		handler.mu.RUnlock()
+
+		if !strings.Contains(metrics, "atlas_recovery_gate_ready{region=\"mumbai\",target=\"singapore\"} "+wantReady) {
+			t.Fatalf("%s: readiness metric mismatch", name)
+		}
+		if !strings.Contains(metrics, "status=\""+wantStatus+"\"} 1") {
+			t.Fatalf("%s: status metric missing", name)
+		}
+	}
+
+	assertLifecycleState("initially blocked", false, intelligence.RecoveryGateBlocked, "0")
+	assertLifecycleState("fencing confirmed", true, intelligence.RecoveryGateReady, "1")
+}
