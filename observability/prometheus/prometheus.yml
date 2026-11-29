@@ -2,6 +2,11 @@ global:
   scrape_interval: 5s
   evaluation_interval: 5s
 
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["127.0.0.1:9093"]
+
 rule_files:
   - /etc/prometheus/atlas-alerts.yml
 
