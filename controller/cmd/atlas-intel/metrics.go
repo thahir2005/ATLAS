@@ -31,6 +31,9 @@ func (m *metricsHandler) Update(r report) {
 	metricHeader(&b, "atlas_database_replication_lag_bytes", "Maximum observed PostgreSQL replication lag in bytes on a primary.", "gauge")
 	metricHeader(&b, "atlas_database_status", "One-hot PostgreSQL assessment status by region.", "gauge")
 	metricHeader(&b, "atlas_recovery_decision_info", "Current advisory recovery decision by region.", "gauge")
+	metricHeader(&b, "atlas_recovery_gate_ready", "Whether a degraded region passed the recovery safety gate for human review.", "gauge")
+	metricHeader(&b, "atlas_recovery_gate_info", "Recovery safety gate status by source and target region.", "gauge")
+	metricHeader(&b, "atlas_recovery_gate_check_passed", "Whether an individual recovery safety check passed.", "gauge")
 
 	for _, app := range r.ApplicationResults {
 		up := 0
@@ -100,6 +103,27 @@ func (m *metricsHandler) Update(r report) {
 			region.RecoveryDecision.Classification,
 			region.RecoveryDecision.DatabaseStatus,
 		)
+		if region.RecoveryGate.Status != "" {
+			gate := region.RecoveryGate
+			ready := 0
+			if gate.ReadyForHumanReview {
+				ready = 1
+			}
+
+			fmt.Fprintf(&b, "atlas_recovery_gate_ready{region=%q,target=%q} %d\\n",
+				gate.SourceRegion, gate.TargetRegion, ready)
+			fmt.Fprintf(&b, "atlas_recovery_gate_info{region=%q,target=%q,status=%q} 1\\n",
+				gate.SourceRegion, gate.TargetRegion, gate.Status)
+
+			for _, check := range gate.Checks {
+				passed := 0
+				if check.Passed {
+					passed = 1
+				}
+				fmt.Fprintf(&b, "atlas_recovery_gate_check_passed{region=%q,target=%q,check=%q} %d\\n",
+					gate.SourceRegion, gate.TargetRegion, check.Name, passed)
+			}
+		}
 	}
 
 	m.mu.Lock()

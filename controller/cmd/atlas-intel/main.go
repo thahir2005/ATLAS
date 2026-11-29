@@ -38,6 +38,7 @@ type regionReport struct {
 	DatabaseError    string                          `json:"database_error,omitempty"`
 	Routing          routing.Snapshot                `json:"routing"`
 	BGPError         string                          `json:"bgp_error,omitempty"`
+	RecoveryGate     intelligence.RecoveryGateResult `json:"recovery_gate,omitempty"`
 }
 
 type report struct {
@@ -57,6 +58,46 @@ func applicationStatus(status string) intelligence.ApplicationStatus {
 		return intelligence.ApplicationUnhealthy
 	default:
 		return intelligence.ApplicationUnknown
+	}
+}
+
+func applyRecoveryGates(regions []regionReport) {
+	for i := range regions {
+		source := &regions[i]
+		classification := source.Assessment.Classification
+
+		if classification == intelligence.Healthy ||
+			classification == intelligence.Unknown {
+			continue
+		}
+
+		input := intelligence.RecoveryGateInput{
+			Decision:             source.RecoveryDecision,
+			TargetApplication:    intelligence.ApplicationUnknown,
+			TargetNetwork:        intelligence.NetworkUnknown,
+			TargetDatabase:       intelligence.DatabaseUnknown,
+			SourceResourceFenced: false,
+		}
+
+		for j := range regions {
+			if i == j {
+				continue
+			}
+
+			candidate := regions[j]
+			if candidate.Assessment.Classification != intelligence.Healthy ||
+				candidate.Database.Status != intelligence.DatabaseHealthy {
+				continue
+			}
+
+			input.TargetRegion = candidate.Assessment.Region
+			input.TargetApplication = candidate.Assessment.ApplicationStatus
+			input.TargetNetwork = candidate.Assessment.Network.Status
+			input.TargetDatabase = candidate.Database.Status
+			break
+		}
+
+		source.RecoveryGate = intelligence.EvaluateRecoveryGate(input)
 	}
 }
 
@@ -300,6 +341,8 @@ func main() {
 				BGPError:         result.Error,
 			})
 		}
+
+		applyRecoveryGates(regionStates)
 
 		cycleCompleted := time.Now()
 
