@@ -68,17 +68,26 @@ func loadVaultCredentials() error {
 		return err
 	}
 
-	credentialsMu.Lock()
+	credentialsMu.RLock()
 	changed := dbCredentials == nil || *dbCredentials != *credentials
-	if changed {
-		dbCredentials = credentials
+	credentialsMu.RUnlock()
+
+	if !changed {
+		return nil
 	}
+
+	if os.Getenv("ATLAS_DATABASE_HOST") != "" {
+		if err := rotateDatabasePool(credentials); err != nil {
+			return err
+		}
+	}
+
+	credentialsMu.Lock()
+	dbCredentials = credentials
 	credentialsMu.Unlock()
 
-	if changed {
-		log.Printf("Vault credentials loaded or refreshed: username=%s environment=%s",
-			credentials.Username, credentials.Environment)
-	}
+	log.Printf("Vault credentials loaded or refreshed: username=%s environment=%s",
+		credentials.Username, credentials.Environment)
 
 	return nil
 }
@@ -141,6 +150,7 @@ func main() {
 	http.HandleFunc("/region", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, "available")
 	})
+	http.HandleFunc("/db/health", databaseHealthHandler)
 	http.HandleFunc("/version", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{

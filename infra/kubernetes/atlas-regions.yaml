@@ -187,6 +187,12 @@ spec:
           env:
             - name: ATLAS_DB_CREDENTIALS_FILE
               value: /vault/secrets/db-creds
+            - name: ATLAS_DATABASE_HOST
+              value: "172.19.0.1"
+            - name: ATLAS_DATABASE_PORT
+              value: "15432"
+            - name: ATLAS_DATABASE_NAME
+              value: "atlasdb"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
