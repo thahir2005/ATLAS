@@ -47,6 +47,7 @@ func rotateDatabasePool(credentials *DatabaseCredentials) error {
 	config.ConnConfig.Database = database
 	config.ConnConfig.User = credentials.Username
 	config.ConnConfig.Password = credentials.Password
+	config.ConnConfig.TLSConfig = nil
 	config.ConnConfig.ConnectTimeout = 4 * time.Second
 	config.MaxConns = 4
 
