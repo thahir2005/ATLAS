@@ -502,3 +502,33 @@ This validates pgxpool acquisition limits and recovery using a dedicated
 integration-test pool. It does not establish that the live API pool was
 exhausted under production request traffic or validate production load
 capacity.
+
+## Experiment 80 — End-to-End Monitoring Runtime Verification
+
+**Date:** 2026-11-30
+**Status:** PASS
+
+### Validation
+- Prometheus service active and healthy.
+- Prometheus active scrape targets: 3/3 UP.
+- atlas-controller target: UP.
+- atlas-recovery-gate target: UP.
+- Prometheus self-monitoring target: UP.
+- All 9 alert rules loaded with health=ok.
+- All 9 alerts inactive at verification time.
+- Alertmanager health: OK.
+- Alertmanager cluster: ready.
+- Grafana health: OK.
+- Grafana database: OK.
+
+### Limitations
+- No new failure was injected.
+- No new alert notification was triggered during this experiment.
+- Existing historical alert-delivery experiments remain separate evidence.
+
+### Conclusion
+The existing ATLAS monitoring stack is operational in the Colima
+environment. Prometheus successfully scrapes both ATLAS exporters,
+all configured alert rules are healthy, Alertmanager is ready,
+and Grafana is healthy. No monitoring services needed to be
+reinstalled or restarted.
