@@ -45,6 +45,26 @@ func NewPersistentManager(path string) (*Manager, error) {
 			item.OpenedAt.IsZero() {
 			return nil, fmt.Errorf("invalid incident store entry %q: missing required fields", key)
 		}
+		if key != incidentKey(item.Incident.Region, item.Incident.Component) {
+			return nil, fmt.Errorf("invalid incident store entry %q: identity mismatch", key)
+		}
+		if item.AcknowledgedAt != nil && item.AcknowledgedAt.Before(item.OpenedAt) {
+			return nil, fmt.Errorf("invalid incident store entry %q: acknowledgement precedes opening", key)
+		}
+		if item.ResolvedAt != nil && item.ResolvedAt.Before(item.OpenedAt) {
+			return nil, fmt.Errorf("invalid incident store entry %q: resolution precedes opening", key)
+		}
+		if item.Status == "ACKNOWLEDGED" && item.AcknowledgedAt == nil {
+			return nil, fmt.Errorf("invalid incident store entry %q: acknowledgement timestamp missing", key)
+		}
+		if item.Status == "RESOLVED" &&
+			(item.ResolvedAt == nil || strings.TrimSpace(item.ResolutionEvidence) == "") {
+			return nil, fmt.Errorf("invalid incident store entry %q: resolution details missing", key)
+		}
+		if item.Status != "RESOLVED" &&
+			(item.ResolvedAt != nil || item.ResolutionEvidence != "") {
+			return nil, fmt.Errorf("invalid incident store entry %q: unexpected resolution details", key)
+		}
 		if !item.Incident.RequiresHumanApproval ||
 			item.Incident.ExecutionAllowed ||
 			item.Incident.AutomaticFailover {

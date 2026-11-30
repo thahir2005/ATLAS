@@ -1,6 +1,7 @@
 package incident
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -262,4 +263,94 @@ func TestPersistentManagerRepeatedLifecycleRestarts(t *testing.T) {
 			t.Fatalf("cycle %d restored invalid state: %+v", cycle, item)
 		}
 	}
+}
+
+func TestPersistentManagerRejectsInvalidLifecycleInvariants(t *testing.T) {
+	now := time.Now().UTC()
+
+	tests := []struct {
+		name   string
+		mutate func(*ManagedIncident)
+	}{
+		{
+			name: "acknowledgement timestamp missing",
+			mutate: func(item *ManagedIncident) {
+				item.Status = Acknowledged
+			},
+		},
+		{
+			name: "resolution timestamp missing",
+			mutate: func(item *ManagedIncident) {
+				item.Status = Resolved
+				item.ResolutionEvidence = "recovery verified"
+			},
+		},
+		{
+			name: "resolution evidence missing",
+			mutate: func(item *ManagedIncident) {
+				item.Status = Resolved
+				item.ResolvedAt = timePointer(now.Add(time.Minute))
+			},
+		},
+		{
+			name: "acknowledgement precedes opening",
+			mutate: func(item *ManagedIncident) {
+				item.Status = Acknowledged
+				item.AcknowledgedAt = timePointer(now.Add(-time.Second))
+			},
+		},
+		{
+			name: "resolution precedes opening",
+			mutate: func(item *ManagedIncident) {
+				item.Status = Resolved
+				item.ResolvedAt = timePointer(now.Add(-time.Second))
+				item.ResolutionEvidence = "recovery verified"
+			},
+		},
+		{
+			name: "identity mismatch",
+			mutate: func(item *ManagedIncident) {
+				item.Incident.Region = "Singapore"
+			},
+		},
+		{
+			name: "unexpected resolution details",
+			mutate: func(item *ManagedIncident) {
+				item.ResolvedAt = timePointer(now.Add(time.Minute))
+				item.ResolutionEvidence = "unexpected"
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			item := ManagedIncident{
+				ID:       "mumbai/application",
+				Incident: testManagedIncident(),
+				Status:   Open,
+				OpenedAt: now,
+			}
+			tt.mutate(&item)
+
+			data, err := json.Marshal(map[string]ManagedIncident{
+				item.ID: item,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			path := filepath.Join(t.TempDir(), "incidents.json")
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := NewPersistentManager(path); err == nil {
+				t.Fatal("expected invalid lifecycle state to be rejected")
+			}
+		})
+	}
+}
+
+func timePointer(value time.Time) *time.Time {
+	return &value
 }
