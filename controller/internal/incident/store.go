@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 func NewPersistentManager(path string) (*Manager, error) {
@@ -28,6 +29,27 @@ func NewPersistentManager(path string) (*Manager, error) {
 	}
 	if m.incidents == nil {
 		m.incidents = make(map[string]ManagedIncident)
+	}
+
+	for key, item := range m.incidents {
+		if item.ID != key {
+			return nil, fmt.Errorf("invalid incident store entry %q: ID mismatch", key)
+		}
+		switch string(item.Status) {
+		case "OPEN", "ACKNOWLEDGED", "RESOLVED":
+		default:
+			return nil, fmt.Errorf("invalid incident store entry %q: unknown status %q", key, item.Status)
+		}
+		if strings.TrimSpace(item.Incident.Region) == "" ||
+			strings.TrimSpace(item.Incident.Component) == "" ||
+			item.OpenedAt.IsZero() {
+			return nil, fmt.Errorf("invalid incident store entry %q: missing required fields", key)
+		}
+		if !item.Incident.RequiresHumanApproval ||
+			item.Incident.ExecutionAllowed ||
+			item.Incident.AutomaticFailover {
+			return nil, fmt.Errorf("invalid incident store entry %q: unsafe recovery flags", key)
+		}
 	}
 	return m, nil
 }
@@ -71,6 +93,16 @@ func (m *Manager) persistLocked() error {
 	}
 	if err := os.Rename(tmpName, m.storePath); err != nil {
 		return err
+	}
+
+	directory, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+
+	if err := directory.Sync(); err != nil {
+		return fmt.Errorf("sync incident store directory: %w", err)
 	}
 	return nil
 }

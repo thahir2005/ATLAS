@@ -69,3 +69,34 @@ func TestPersistentManagerRejectsCorruptStore(t *testing.T) {
 		t.Fatal("expected corrupt store to be rejected")
 	}
 }
+
+func TestPersistentManagerWriteFailureRollsBackMemory(t *testing.T) {
+	blocked := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(blocked, []byte("file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	manager := NewManager()
+	manager.storePath = filepath.Join(blocked, "incidents.json")
+
+	_, created, err := manager.Open(testManagedIncident(), time.Now().UTC())
+	if err == nil || created {
+		t.Fatal("expected persistence failure")
+	}
+
+	if _, exists := manager.Get("Mumbai", "application"); exists {
+		t.Fatal("failed open left an incident in memory")
+	}
+}
+
+func TestPersistentManagerRejectsInvalidLifecycleState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "incidents.json")
+	data := []byte(`{"mumbai/application":{"id":"mumbai/application","status":"UNKNOWN"}}`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := NewPersistentManager(path); err == nil {
+		t.Fatal("expected invalid lifecycle state to be rejected")
+	}
+}
