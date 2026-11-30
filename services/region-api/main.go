@@ -151,6 +151,8 @@ func main() {
 		respond(w, "available")
 	})
 	http.HandleFunc("/db/health", databaseHealthHandler)
+	http.HandleFunc("/db/fencing/advance", fencingAdvanceHandler)
+	http.HandleFunc("/db/protected-write", protectedWriteHandler)
 	http.HandleFunc("/version", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{
