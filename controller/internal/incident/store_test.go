@@ -3,6 +3,7 @@ package incident
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -98,5 +99,60 @@ func TestPersistentManagerRejectsInvalidLifecycleState(t *testing.T) {
 
 	if _, err := NewPersistentManager(path); err == nil {
 		t.Fatal("expected invalid lifecycle state to be rejected")
+	}
+}
+
+func TestPersistentManagerConcurrentUpdatesSurviveRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "incidents.json")
+	manager, err := NewPersistentManager(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const workers = 32
+	type result struct {
+		created bool
+		err     error
+	}
+	results := make(chan result, workers)
+
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, created, err := manager.Open(testManagedIncident(), time.Now().UTC())
+			results <- result{created: created, err: err}
+		}()
+	}
+	wg.Wait()
+	close(results)
+
+	createdCount := 0
+	for result := range results {
+		if result.err != nil {
+			t.Fatalf("concurrent open failed: %v", result.err)
+		}
+		if result.created {
+			createdCount++
+		}
+	}
+
+	if createdCount != 1 {
+		t.Fatalf("expected exactly one incident creation, got %d", createdCount)
+	}
+	if got := len(manager.List()); got != 1 {
+		t.Fatalf("expected one managed incident, got %d", got)
+	}
+
+	restarted, err := NewPersistentManager(path)
+	if err != nil {
+		t.Fatalf("restart failed to load concurrent updates: %v", err)
+	}
+	if got := len(restarted.List()); got != 1 {
+		t.Fatalf("expected one restored incident, got %d", got)
+	}
+	if _, exists := restarted.Get("Mumbai", "application"); !exists {
+		t.Fatal("concurrently updated incident was not restored")
 	}
 }

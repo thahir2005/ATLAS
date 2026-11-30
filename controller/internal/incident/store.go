@@ -95,14 +95,13 @@ func (m *Manager) persistLocked() error {
 		return err
 	}
 
+	// The rename is the commit point. Directory syncing is best-effort:
+	// returning an error after rename could trigger an in-memory rollback
+	// even though the new state is already visible on disk.
 	directory, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer directory.Close()
-
-	if err := directory.Sync(); err != nil {
-		return fmt.Errorf("sync incident store directory: %w", err)
+	if err == nil {
+		_ = directory.Sync()
+		_ = directory.Close()
 	}
 	return nil
 }
