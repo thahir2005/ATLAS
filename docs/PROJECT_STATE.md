@@ -452,3 +452,28 @@ connectivity after the PostgreSQL container restart.
 This validates runtime database connectivity recovery using the existing
 API process and PostgreSQL connection pool. It does not validate
 automatic database failover or multi-host recovery.
+
+
+## Experiment 78 — Repeated PostgreSQL Restart Resilience
+
+### Objective
+Verify repeatable database connectivity recovery across three consecutive
+PostgreSQL restarts while keeping the same regional API process running.
+
+### Execution and Results
+- Recorded the regional API listener PID: 5870.
+- Restarted the PostgreSQL test container three consecutive times.
+- Verified PostgreSQL readiness after every restart.
+- Queried the API database health endpoint after every restart.
+- All three recovery checks returned HTTP 200 with `healthy` and
+  `connected`.
+- Confirmed the API listener PID remained 5870 throughout.
+
+### Result
+PASS — all three restart cycles recovered successfully without
+restarting the regional API process.
+
+### Scope and Limitations
+This validates repeated PostgreSQL container restart recovery in the
+local development environment. It does not establish automatic database
+failover, multi-host resilience, or geographic high availability.
