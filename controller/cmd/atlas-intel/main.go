@@ -43,13 +43,14 @@ type regionReport struct {
 }
 
 type report struct {
-	Timestamp          string              `json:"timestamp"`
-	CycleStartedAt     string              `json:"cycle_started_at"`
-	CycleCompletedAt   string              `json:"cycle_completed_at"`
-	ApplicationResults []health.Result     `json:"application_results"`
-	HealthTransitions  []health.Transition `json:"health_transitions"`
-	IncidentReport     incident.Report     `json:"incident_report"`
-	Regions            []regionReport      `json:"regions"`
+	Timestamp          string                     `json:"timestamp"`
+	CycleStartedAt     string                     `json:"cycle_started_at"`
+	CycleCompletedAt   string                     `json:"cycle_completed_at"`
+	ApplicationResults []health.Result            `json:"application_results"`
+	HealthTransitions  []health.Transition        `json:"health_transitions"`
+	IncidentReport     incident.Report            `json:"incident_report"`
+	ManagedIncidents   []incident.ManagedIncident `json:"managed_incidents"`
+	Regions            []regionReport             `json:"regions"`
 }
 
 func applicationStatus(status string) intelligence.ApplicationStatus {
@@ -123,6 +124,16 @@ func main() {
 	)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "health tracker:", err)
+		os.Exit(1)
+	}
+
+	incidentStorePath := os.Getenv("ATLAS_INCIDENT_STORE")
+	if incidentStorePath == "" {
+		incidentStorePath = "./var/atlas/incidents.json"
+	}
+	incidentManager, err := incident.NewPersistentManager(incidentStorePath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "incident store:", err)
 		os.Exit(1)
 	}
 
@@ -312,6 +323,32 @@ func main() {
 			}
 		}
 
+		// Persist confirmed incidents and resolve them only after confirmed recovery.
+		for _, item := range incidentReport.Incidents {
+			if _, _, err := incidentManager.Open(item, time.Now().UTC()); err != nil {
+				fmt.Fprintln(os.Stderr, "incident lifecycle open:", err)
+			}
+		}
+		for _, transition := range transitions {
+			if transition.Event != "REGION_STATE_CHANGED" ||
+				transition.CurrentStatus != "healthy" {
+				continue
+			}
+			if _, exists := incidentManager.Get(transition.Region, "application"); !exists {
+				continue
+			}
+			if _, err := incidentManager.Resolve(
+				transition.Region,
+				"application",
+				"health monitor confirmed recovery after consecutive successful checks",
+				time.Now().UTC(),
+			); err != nil {
+				fmt.Fprintln(os.Stderr, "incident lifecycle resolve:", err)
+			}
+		}
+
+		managedIncidents := incidentManager.List()
+
 		// Collect routing observations and combine both monitoring layers.
 		regionStates := make([]regionReport, 0, len(probes))
 
@@ -400,6 +437,7 @@ func main() {
 			ApplicationResults: appResults,
 			HealthTransitions:  transitions,
 			IncidentReport:     incidentReport,
+			ManagedIncidents:   managedIncidents,
 			Regions:            regionStates,
 		}
 

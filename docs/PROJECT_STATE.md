@@ -573,3 +573,9 @@ Verified that three consecutive application failures produce a critical incident
 **Status:** PASS — automated validation
 
 Added a concurrency-safe in-memory incident manager with deduplication by region/component, OPEN, ACKNOWLEDGED and RESOLVED states, required resolution evidence, and safe reopening after resolution. Unsafe automatic failover or execution policies are rejected. Lifecycle state is currently in-memory and is not durable across process restarts.
+
+## Experiment 84 — Persistent Incident Lifecycle Integration
+**Date:** 2026-11-30
+**Status:** PASS — persistence and integration tests
+
+Connected incident lifecycle management to atlas-intel. Incident state is stored in an atomic JSON file and restored on startup. Confirmed application failures open or update deduplicated incidents; confirmed health recovery resolves active incidents with evidence. Reports include managed incident state. Persistence is local-file based, not replicated across hosts.

@@ -28,6 +28,7 @@ type ManagedIncident struct {
 type Manager struct {
 	mu        sync.RWMutex
 	incidents map[string]ManagedIncident
+	storePath string
 }
 
 func NewManager() *Manager {
@@ -56,10 +57,15 @@ func (m *Manager) Open(incident Incident, now time.Time) (ManagedIncident, bool,
 	defer m.mu.Unlock()
 
 	if existing, ok := m.incidents[key]; ok && existing.Status != Resolved {
+		previous := existing
 		existing.Incident.Evidence = incident.Evidence
 		existing.Incident.Severity = incident.Severity
 		existing.Incident.Summary = incident.Summary
 		m.incidents[key] = existing
+		if err := m.persistLocked(); err != nil {
+			m.incidents[key] = previous
+			return ManagedIncident{}, false, err
+		}
 		return existing, false, nil
 	}
 
@@ -67,6 +73,10 @@ func (m *Manager) Open(incident Incident, now time.Time) (ManagedIncident, bool,
 		ID: key, Incident: incident, Status: Open, OpenedAt: now.UTC(),
 	}
 	m.incidents[key] = managed
+	if err := m.persistLocked(); err != nil {
+		delete(m.incidents, key)
+		return ManagedIncident{}, false, err
+	}
 	return managed, true, nil
 }
 
@@ -88,6 +98,12 @@ func (m *Manager) Acknowledge(region, component string, now time.Time) (ManagedI
 		item.AcknowledgedAt = &t
 		item.Status = Acknowledged
 		m.incidents[key] = item
+		if err := m.persistLocked(); err != nil {
+			item.Status = Open
+			item.AcknowledgedAt = nil
+			m.incidents[key] = item
+			return ManagedIncident{}, err
+		}
 	}
 	return item, nil
 }
@@ -105,11 +121,16 @@ func (m *Manager) Resolve(region, component, evidence string, now time.Time) (Ma
 	if !ok || item.Status == Resolved {
 		return ManagedIncident{}, fmt.Errorf("active incident not found")
 	}
+	previous := item
 	t := now.UTC()
 	item.Status = Resolved
 	item.ResolvedAt = &t
 	item.ResolutionEvidence = evidence
 	m.incidents[key] = item
+	if err := m.persistLocked(); err != nil {
+		m.incidents[key] = previous
+		return ManagedIncident{}, err
+	}
 	return item, nil
 }
 
