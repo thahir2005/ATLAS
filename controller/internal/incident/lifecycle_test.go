@@ -98,3 +98,70 @@ func TestIncidentManagerRejectsUnsafeIncident(t *testing.T) {
 		t.Fatal("expected unsafe incident to be rejected")
 	}
 }
+
+func TestIncidentLifecycleRejectsInvalidTransitions(t *testing.T) {
+	now := time.Now().UTC()
+	manager := NewManager()
+
+	if _, err := manager.Acknowledge("Mumbai", "application", now); err == nil {
+		t.Fatal("acknowledgement without an incident must fail")
+	}
+
+	if _, err := manager.Resolve("Mumbai", "application", "recovered", now); err == nil {
+		t.Fatal("resolution without an incident must fail")
+	}
+
+	if _, _, err := manager.Open(testManagedIncident(), now); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := manager.Acknowledge("Mumbai", "application", now.Add(-time.Second)); err == nil {
+		t.Fatal("acknowledgement before opening must fail")
+	}
+
+	if _, err := manager.Resolve("Mumbai", "application", "recovered", now.Add(-time.Second)); err == nil {
+		t.Fatal("resolution before opening must fail")
+	}
+
+	if _, err := manager.Resolve("Mumbai", "application", "  ", now.Add(time.Second)); err == nil {
+		t.Fatal("empty resolution evidence must fail")
+	}
+
+	if _, err := manager.Resolve("Mumbai", "application", "recovered", time.Time{}); err == nil {
+		t.Fatal("zero resolution time must fail")
+	}
+}
+
+func TestIncidentLifecycleRejectsRepeatedTerminalTransitions(t *testing.T) {
+	now := time.Now().UTC()
+	manager := NewManager()
+
+	if _, _, err := manager.Open(testManagedIncident(), now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Resolve("Mumbai", "application", "recovery verified", now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := manager.Acknowledge("Mumbai", "application", now.Add(2*time.Second)); err == nil {
+		t.Fatal("acknowledgement after resolution must fail")
+	}
+	if _, err := manager.Resolve("Mumbai", "application", "duplicate resolution", now.Add(2*time.Second)); err == nil {
+		t.Fatal("duplicate resolution must fail")
+	}
+}
+
+func TestIncidentLifecycleCannotResolveBeforeAcknowledgement(t *testing.T) {
+	now := time.Now().UTC()
+	manager := NewManager()
+
+	if _, _, err := manager.Open(testManagedIncident(), now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Acknowledge("Mumbai", "application", now.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Resolve("Mumbai", "application", "recovered", now.Add(time.Second)); err == nil {
+		t.Fatal("resolution before acknowledgement must fail")
+	}
+}

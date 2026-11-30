@@ -93,6 +93,9 @@ func (m *Manager) Acknowledge(region, component string, now time.Time) (ManagedI
 	if !ok || item.Status == Resolved {
 		return ManagedIncident{}, fmt.Errorf("active incident not found")
 	}
+	if now.Before(item.OpenedAt) {
+		return ManagedIncident{}, fmt.Errorf("acknowledgement time cannot precede incident opening")
+	}
 	if item.Status == Open {
 		t := now.UTC()
 		item.AcknowledgedAt = &t
@@ -120,6 +123,12 @@ func (m *Manager) Resolve(region, component, evidence string, now time.Time) (Ma
 	item, ok := m.incidents[key]
 	if !ok || item.Status == Resolved {
 		return ManagedIncident{}, fmt.Errorf("active incident not found")
+	}
+	if now.Before(item.OpenedAt) {
+		return ManagedIncident{}, fmt.Errorf("resolution time cannot precede incident opening")
+	}
+	if item.AcknowledgedAt != nil && now.Before(*item.AcknowledgedAt) {
+		return ManagedIncident{}, fmt.Errorf("resolution time cannot precede acknowledgement")
 	}
 	previous := item
 	t := now.UTC()
