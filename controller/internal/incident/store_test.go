@@ -3,6 +3,7 @@ package incident
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -154,5 +155,111 @@ func TestPersistentManagerConcurrentUpdatesSurviveRestart(t *testing.T) {
 	}
 	if _, exists := restarted.Get("Mumbai", "application"); !exists {
 		t.Fatal("concurrently updated incident was not restored")
+	}
+}
+
+func TestPersistentManagerUsesRestrictedPermissions(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "private", "incidents.json")
+
+	manager, err := NewPersistentManager(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := manager.Open(testManagedIncident(), time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+
+	fileInfo, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fileInfo.Mode().Perm(); got != 0600 {
+		t.Fatalf("store permissions = %04o, want 0600", got)
+	}
+
+	dirInfo, err := os.Stat(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := dirInfo.Mode().Perm(); got != 0700 {
+		t.Fatalf("directory permissions = %04o, want 0700", got)
+	}
+}
+
+func TestPersistentManagerCleansTemporaryFilesAfterWriteFailure(t *testing.T) {
+	parent := t.TempDir()
+	target := filepath.Join(parent, "incidents.json")
+
+	// Renaming a temporary file over a non-empty directory must fail.
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "existing"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	manager := NewManager()
+	manager.storePath = target
+
+	if _, _, err := manager.Open(testManagedIncident(), time.Now().UTC()); err == nil {
+		t.Fatal("expected persistence failure")
+	}
+
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".incidents-") {
+			t.Fatalf("temporary file was not cleaned up: %s", entry.Name())
+		}
+	}
+}
+
+func TestPersistentManagerRepeatedLifecycleRestarts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "incidents.json")
+	now := time.Now().UTC()
+
+	manager, err := NewPersistentManager(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for cycle := 0; cycle < 5; cycle++ {
+		_, created, err := manager.Open(testManagedIncident(), now.Add(time.Duration(cycle)*time.Minute))
+		if err != nil || !created {
+			t.Fatalf("cycle %d open failed: created=%v err=%v", cycle, created, err)
+		}
+
+		manager, err = NewPersistentManager(path)
+		if err != nil {
+			t.Fatalf("cycle %d open restart failed: %v", cycle, err)
+		}
+
+		_, err = manager.Acknowledge("Mumbai", "application", now.Add(time.Duration(cycle)*time.Minute+time.Second))
+		if err != nil {
+			t.Fatalf("cycle %d acknowledge failed: %v", cycle, err)
+		}
+
+		manager, err = NewPersistentManager(path)
+		if err != nil {
+			t.Fatalf("cycle %d acknowledge restart failed: %v", cycle, err)
+		}
+
+		_, err = manager.Resolve("Mumbai", "application", "recovery verified", now.Add(time.Duration(cycle)*time.Minute+2*time.Second))
+		if err != nil {
+			t.Fatalf("cycle %d resolve failed: %v", cycle, err)
+		}
+
+		manager, err = NewPersistentManager(path)
+		if err != nil {
+			t.Fatalf("cycle %d resolve restart failed: %v", cycle, err)
+		}
+
+		item, exists := manager.Get("Mumbai", "application")
+		if !exists || item.Status != Resolved || item.ResolutionEvidence != "recovery verified" {
+			t.Fatalf("cycle %d restored invalid state: %+v", cycle, item)
+		}
 	}
 }
