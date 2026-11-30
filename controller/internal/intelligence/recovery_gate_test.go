@@ -169,3 +169,71 @@ func TestRecoveryGateSafetyInvariantsAcrossInputs(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoveryGateIndependentFaultInjection(t *testing.T) {
+	tests := []struct {
+		name   string
+		modify func(*RecoveryGateInput)
+		check  string
+	}{
+		{"application failure", func(in *RecoveryGateInput) {
+			in.TargetApplication = ApplicationUnhealthy
+		}, "target_application"},
+		{"network failure", func(in *RecoveryGateInput) {
+			in.TargetNetwork = NetworkDegraded
+		}, "target_network"},
+		{"database failure", func(in *RecoveryGateInput) {
+			in.TargetDatabase = DatabaseUnknown
+		}, "target_database"},
+		{"fencing failure", func(in *RecoveryGateInput) {
+			in.SourceResourceFenced = false
+		}, "source_fencing"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := validRecoveryGateInput()
+			tt.modify(&input)
+			result := EvaluateRecoveryGate(input)
+
+			if result.Status != RecoveryGateBlocked {
+				t.Fatalf("expected BLOCKED, got %s", result.Status)
+			}
+
+			for _, check := range result.Checks {
+				if check.Name == tt.check && check.Passed {
+					t.Fatalf("expected %s to fail", tt.check)
+				}
+				if check.Name != tt.check && !check.Passed {
+					t.Fatalf("unexpected failure: %s", check.Name)
+				}
+			}
+		})
+	}
+
+	t.Run("multiple simultaneous failures", func(t *testing.T) {
+		input := validRecoveryGateInput()
+		input.TargetApplication = ApplicationUnhealthy
+		input.TargetNetwork = NetworkDegraded
+		input.TargetDatabase = DatabaseUnknown
+		input.SourceResourceFenced = false
+
+		result := EvaluateRecoveryGate(input)
+		if result.Status != RecoveryGateBlocked {
+			t.Fatalf("expected BLOCKED, got %s", result.Status)
+		}
+
+		failures := 0
+		for _, check := range result.Checks {
+			if !check.Passed {
+				failures++
+			}
+		}
+		if failures != 4 {
+			t.Fatalf("expected 4 failed checks, got %d", failures)
+		}
+		if result.ExecutionAllowed || !result.HumanApprovalRequired {
+			t.Fatal("recovery safety invariant violated")
+		}
+	})
+}
