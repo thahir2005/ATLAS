@@ -567,3 +567,9 @@ reinstalled or restarted.
 **Status:** PASS — automated integration validation
 
 Verified that three consecutive application failures produce a critical incident, while two consecutive successful checks confirm recovery. The incident retains failure evidence and enforces human approval, with execution and automatic failover disabled. Validation uses an isolated Go test; no running services were disrupted.
+
+## Experiment 83 — Incident Lifecycle and Deduplication
+**Date:** 2026-11-30
+**Status:** PASS — automated validation
+
+Added a concurrency-safe in-memory incident manager with deduplication by region/component, OPEN, ACKNOWLEDGED and RESOLVED states, required resolution evidence, and safe reopening after resolution. Unsafe automatic failover or execution policies are rejected. Lifecycle state is currently in-memory and is not durable across process restarts.
