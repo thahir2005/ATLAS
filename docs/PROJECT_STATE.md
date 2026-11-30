@@ -9,9 +9,9 @@ ATLAS - Production-oriented DevOps/SRE infrastructure project.
 - Working directory: ~/atlas
 
 ## Current Git State
-- Latest committed baseline before Experiment 70: 1c51885.
+- Latest committed baseline before Experiment 71: 38f4b16.
 - Branch: feature/independent-monitoring.
-- Experiment 70 implementation and documentation are currently uncommitted.
+- Experiment 71 implementation and documentation are currently uncommitted.
 - Remote synchronization will be verified after committing.
 
 ## Engineering Principles
@@ -215,4 +215,51 @@ Results:
 
 ### Git status
 - Experiment 70 implementation and documentation are not yet committed.
+- Branch: `feature/independent-monitoring`.
+
+
+## Experiment 71 — Competing Leader Stale-Write Rejection
+
+Added a live integration test proving PostgreSQL rejects writes from a
+previous leader after a successor advances the resource-side fencing token.
+
+### Implementation
+- Added `controller/internal/consensus/stale_leader_integration_test.go`.
+- Uses real etcd and PostgreSQL when the integration-test environment
+  variables are supplied.
+- Acquires leadership for Leader A and performs an initial protected write.
+- Revokes Leader A's etcd lease and waits for its session to observe loss.
+- Acquires leadership for Leader B and verifies its token is higher.
+- Attempts a PostgreSQL write with Leader A's stale token and expects
+  `ErrStaleFencingToken`.
+- Performs a protected write with Leader B's current token.
+- Verifies PostgreSQL stores Leader B's token.
+
+### Live validation
+- etcd endpoint: local temporary etcd test node.
+- PostgreSQL database: isolated `atlas_exp70`.
+- Leader A token: 28.
+- Leader B token: 31.
+- Stale Leader A write: rejected.
+- Current Leader B write: accepted.
+- Final integration test: PASS.
+
+### Automated validation
+- `go test ./...` — PASS.
+- `go test -race ./...` — PASS.
+- `go vet ./...` — PASS.
+- `git diff --check` — PASS.
+
+### Remaining limitations
+- The test validates resource-side PostgreSQL fencing after successor
+  advancement; it does not eliminate the interval between old lease expiry
+  and the successor's successful token advancement.
+- The integration test uses a single-node etcd test instance, not a
+  multi-node quorum or geographic failure-domain test.
+- All application write paths are not yet migrated to PostgreSQL fencing.
+- Automatic failover remains disabled; human approval remains mandatory.
+- Three simulated regions still share one physical development environment.
+
+### Git status
+- Experiment 71 implementation and documentation are not yet committed.
 - Branch: `feature/independent-monitoring`.
