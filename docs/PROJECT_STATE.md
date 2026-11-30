@@ -532,3 +532,32 @@ environment. Prometheus successfully scrapes both ATLAS exporters,
 all configured alert rules are healthy, Alertmanager is ready,
 and Grafana is healthy. No monitoring services needed to be
 reinstalled or restarted.
+
+## Experiment 81 — Incident Evidence Collection
+
+**Date:** 2026-11-30
+**Status:** PASS — implementation and automated validation
+
+### Implementation
+- Added structured incident observations and reports.
+- Added evidence validation for region, component, status, timestamp and latency.
+- Integrated incident generation into atlas-intel.
+- Incidents are created only after confirmed unhealthy state transitions.
+- Preserved application status, HTTP status, latency, timestamp and error evidence.
+- Added advisory investigation recommendations.
+
+### Validation
+- Incident package tests — PASS.
+- Full controller test suite — PASS.
+- Race detection — PASS.
+- go vet — PASS.
+- git diff --check — PASS.
+
+### Safety
+- Human approval remains mandatory.
+- Execution remains disabled.
+- Automatic failover remains disabled.
+
+### Limitations
+- Live failure-to-incident generation has not yet been demonstrated.
+- Persistent incident lifecycle and automated incident resolution are not implemented.

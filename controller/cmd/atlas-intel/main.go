@@ -14,6 +14,7 @@ import (
 
 	"atlas.local/control-plane/controller/internal/database"
 	"atlas.local/control-plane/controller/internal/health"
+	"atlas.local/control-plane/controller/internal/incident"
 	"atlas.local/control-plane/controller/internal/intelligence"
 	"atlas.local/control-plane/controller/internal/routing"
 )
@@ -47,6 +48,7 @@ type report struct {
 	CycleCompletedAt   string              `json:"cycle_completed_at"`
 	ApplicationResults []health.Result     `json:"application_results"`
 	HealthTransitions  []health.Transition `json:"health_transitions"`
+	IncidentReport     incident.Report     `json:"incident_report"`
 	Regions            []regionReport      `json:"regions"`
 }
 
@@ -265,6 +267,51 @@ func main() {
 		appResults := batch.Applications
 		transitions := tracker.Observe(appResults)
 
+		// Create incident evidence only for confirmed health transitions.
+		incidentObservations := make([]incident.Observation, 0)
+		for _, transition := range transitions {
+			if transition.Event != "REGION_STATE_CHANGED" ||
+				transition.CurrentStatus != "unhealthy" {
+				continue
+			}
+
+			for _, app := range appResults {
+				if app.Region != transition.Region {
+					continue
+				}
+
+				observedAt, err := time.Parse(time.RFC3339Nano, app.CheckedAt)
+				if err != nil {
+					observedAt = cycleStarted.UTC()
+				}
+
+				incidentObservations = append(incidentObservations, incident.Observation{
+					Region:     app.Region,
+					Component:  "application",
+					Status:     "unhealthy",
+					Healthy:    false,
+					Severity:   incident.Critical,
+					ObservedAt: observedAt,
+					StatusCode: app.StatusCode,
+					LatencyMS:  app.LatencyMS,
+					Error:      app.Error,
+				})
+				break
+			}
+		}
+
+		incidentReport, incidentErr := incident.BuildReport(
+			incidentObservations,
+			time.Now().UTC(),
+		)
+		if incidentErr != nil {
+			fmt.Fprintln(os.Stderr, "incident report error:", incidentErr)
+			incidentReport = incident.Report{
+				GeneratedAt: time.Now().UTC(),
+				Incidents:   []incident.Incident{},
+			}
+		}
+
 		// Collect routing observations and combine both monitoring layers.
 		regionStates := make([]regionReport, 0, len(probes))
 
@@ -352,6 +399,7 @@ func main() {
 			CycleCompletedAt:   cycleCompleted.UTC().Format(time.RFC3339Nano),
 			ApplicationResults: appResults,
 			HealthTransitions:  transitions,
+			IncidentReport:     incidentReport,
 			Regions:            regionStates,
 		}
 
