@@ -382,3 +382,191 @@ func TestConcurrentResourceWritesDuringFencingTransition(t *testing.T) {
 			rec.Code, rec.Body.String())
 	}
 }
+
+// TestRegionalRecoveryAfterServerAndDatabasePoolRestart verifies that
+// committed resources survive API restart and database-pool replacement.
+func TestRegionalRecoveryAfterServerAndDatabasePoolRestart(t *testing.T) {
+	dsn := os.Getenv("ATLAS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set ATLAS_TEST_DATABASE_URL to run PostgreSQL integration test")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	pool1, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pool1.Ping(ctx); err != nil {
+		pool1.Close()
+		t.Fatal(err)
+	}
+
+	store1, err := databasefencing.NewFencingStore(pool1)
+	if err != nil {
+		pool1.Close()
+		t.Fatal(err)
+	}
+	if err := store1.EnsureSchema(ctx); err != nil {
+		pool1.Close()
+		t.Fatal(err)
+	}
+
+	var previousToken int64
+	if err := pool1.QueryRow(ctx,
+		`SELECT token FROM atlas_fencing_state WHERE id=1`,
+	).Scan(&previousToken); err != nil {
+		pool1.Close()
+		t.Fatal(err)
+	}
+
+	activeToken := previousToken + 1
+	if err := store1.AdvanceToken(ctx, activeToken); err != nil {
+		pool1.Close()
+		t.Fatal(err)
+	}
+
+	oldPool, oldRegion := databasePool, region
+	resourceID := fmt.Sprintf("recovery-%d", time.Now().UnixNano())
+
+	databasePoolMu.Lock()
+	databasePool = pool1
+	databasePoolMu.Unlock()
+	region = "recovery-test"
+	t.Setenv("ATLAS_FENCING_ADMIN_TOKEN", "integration-test-secret")
+
+	t.Cleanup(func() {
+		if databasePool != nil {
+			_, _ = databasePool.Exec(context.Background(),
+				`DELETE FROM atlas_resources WHERE id=$1`, resourceID)
+		}
+		databasePoolMu.Lock()
+		databasePool = oldPool
+		databasePoolMu.Unlock()
+		region = oldRegion
+		pool1.Close()
+	})
+
+	newServer := func() *httptest.Server {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/resources", resourcesHandler)
+		mux.HandleFunc("/resources/", resourcesHandler)
+		return httptest.NewServer(mux)
+	}
+
+	call := func(server *httptest.Server, method, path string, token int64, value string) *http.Response {
+		t.Helper()
+		var body *bytes.Reader
+		if method == http.MethodGet {
+			body = bytes.NewReader(nil)
+		} else {
+			payload, _ := json.Marshal(map[string]any{
+				"id": resourceID, "token": token, "value": value,
+			})
+			body = bytes.NewReader(payload)
+		}
+
+		req, err := http.NewRequest(method, server.URL+path, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer integration-test-secret")
+		req.Header.Set("Content-Type", "application/json")
+
+		resp, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		return resp
+	}
+
+	// Phase 1: create a committed resource through the first API instance.
+	server1 := newServer()
+	resp := call(server1, http.MethodPost, "/resources", activeToken, "before-restart")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		server1.Close()
+		t.Fatalf("initial create: expected 201, got %d", resp.StatusCode)
+	}
+
+	// Phase 2: stop the API and remove its database pool.
+	server1.Close()
+	pool1.Close()
+
+	databasePoolMu.Lock()
+	databasePool = nil
+	databasePoolMu.Unlock()
+
+	// Requests while the pool is unavailable must fail closed.
+	outageServer := newServer()
+	resp = call(outageServer, http.MethodGet, "/resources/"+resourceID, 0, "")
+	resp.Body.Close()
+	outageServer.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("request during database-pool outage: expected 503, got %d", resp.StatusCode)
+	}
+
+	// Phase 3: establish a fresh pool and restart the API.
+	pool2, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool2.Close()
+
+	if err := pool2.Ping(ctx); err != nil {
+		t.Fatalf("database reconnection failed: %v", err)
+	}
+	store2, err := databasefencing.NewFencingStore(pool2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store2.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	databasePoolMu.Lock()
+	databasePool = pool2
+	databasePoolMu.Unlock()
+
+	server2 := newServer()
+	defer server2.Close()
+
+	resp = call(server2, http.MethodGet, "/resources/"+resourceID, 0, "")
+	var result resourceResponse
+	decodeErr := json.NewDecoder(resp.Body).Decode(&result)
+	resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("read after restart: expected 200, got %d", resp.StatusCode)
+	}
+	if decodeErr != nil {
+		t.Fatalf("decode recovered resource: %v", decodeErr)
+	}
+	if result.Value != "before-restart" || result.ID != resourceID {
+		t.Fatalf("resource did not survive restart: %+v", result)
+	}
+
+	// Phase 4: advance fencing after recovery and reject the old token.
+	recoveredToken := activeToken + 1
+	if err := store2.AdvanceToken(ctx, recoveredToken); err != nil {
+		t.Fatalf("advance recovered fencing token: %v", err)
+	}
+
+	resp = call(server2, http.MethodPut, "/resources/"+resourceID,
+		activeToken, "stale-overwrite")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("stale write after recovery: expected 409, got %d", resp.StatusCode)
+	}
+
+	resp = call(server2, http.MethodPut, "/resources/"+resourceID,
+		recoveredToken, "after-recovery")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("current-token write after recovery: expected 200, got %d", resp.StatusCode)
+	}
+
+	t.Logf("Recovery verified: resource=%s survived API restart and pool replacement; stale token rejected; current token accepted",
+		resourceID)
+}

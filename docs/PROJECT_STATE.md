@@ -331,3 +331,30 @@ All 192 concurrent requests reached the protected transaction after the new toke
 - The test uses concurrent HTTP handler calls in one process and one shared PostgreSQL test database; it is not a multi-host or geographically distributed load test.
 - The 92.47 ms observation is a single test duration, not a production capacity or latency claim.
 - Existing shared bearer credential and client-supplied fencing-token limitations from Experiment 72 remain.
+
+
+## Experiment 74 — Regional API Recovery After Restart
+
+### Objective
+Verify that regional resources remain available after an API server restart
+and database connection-pool replacement, while preserving fencing safety.
+
+### Validation
+- Created a resource through the first API server.
+- Stopped the first server and closed its database pool.
+- Verified the API returned HTTP 503 while no database pool was available.
+- Reconnected using a replacement PostgreSQL pool and started a new API server.
+- Verified the previously created resource remained readable.
+- Verified an old fencing token was rejected with HTTP 409.
+- Verified the current fencing token successfully updated the resource.
+
+### Result
+The live PostgreSQL integration test passed under the Go race detector.
+The resource survived API restart and pool replacement, and fencing
+validation remained effective after recovery.
+
+### Scope and Limitations
+This experiment validates API-process restart and database connection-pool
+replacement against the same PostgreSQL database. It does not simulate a
+PostgreSQL server crash, database failover, host failure, or geographic
+recovery. The regional environments still share the development environment.
