@@ -394,3 +394,36 @@ persistence, followed by API integration tests against the recovered
 database. It does not yet verify an API request made during the actual
 PostgreSQL outage, automatic database failover, or multi-host recovery.
 The test uses a shared local development environment.
+
+
+## Experiment 76 — Live PostgreSQL Outage Detection and Recovery
+
+### Objective
+Verify that the running regional API detects an actual PostgreSQL outage
+and reports database health correctly after PostgreSQL recovery.
+
+### Environment
+- Regional API: Experiment76, port 38082
+- PostgreSQL: `postgres:16-alpine`
+- Test container: `atlas-pg-fencing-test`
+- Test database: `atlas_exp70`
+
+### Execution and Results
+- Started the regional API as an independent compiled process.
+- Confirmed the database connection before the outage: HTTP 200,
+  `healthy`, `connected`.
+- Stopped the PostgreSQL container while keeping the API running.
+- Queried `/db/health` during the outage: HTTP 503, `unhealthy`.
+- Restarted PostgreSQL and confirmed it was accepting connections.
+- Queried `/db/health` after recovery: HTTP 200, `healthy`, `connected`.
+
+### Result
+PASS — the live regional API detected the PostgreSQL outage and
+reported healthy database connectivity after PostgreSQL recovery.
+
+### Scope and Limitations
+This experiment validates live database health detection and recovery
+reporting after a PostgreSQL container stop and restart. It does not
+validate automatic database failover, regional failover, data recovery
+from corruption, or multi-host geographic recovery. The test uses a
+shared local development environment.
