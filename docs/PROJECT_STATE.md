@@ -561,3 +561,9 @@ reinstalled or restarted.
 ### Limitations
 - Live failure-to-incident generation has not yet been demonstrated.
 - Persistent incident lifecycle and automated incident resolution are not implemented.
+
+## Experiment 82 — Health-to-Incident Integration
+**Date:** 2026-11-30
+**Status:** PASS — automated integration validation
+
+Verified that three consecutive application failures produce a critical incident, while two consecutive successful checks confirm recovery. The incident retains failure evidence and enforces human approval, with execution and automatic failover disabled. Validation uses an isolated Go test; no running services were disrupted.
