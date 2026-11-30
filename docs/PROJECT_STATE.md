@@ -82,3 +82,27 @@ engineering milestone. Do not assume Experiment 68's scope without inspection.
 9. Update this document.
 
 Never reset or discard uncommitted work without explicit approval.
+
+## Experiment 68 — PostgreSQL Resource-Side Fencing
+
+Implemented and validated a reusable PostgreSQL fencing boundary.
+
+- Monotonic fencing-token advancement.
+- Transactional token validation before protected writes.
+- Stale-token rejection.
+- Idempotent token advancement.
+- PostgreSQL 16 integration test passed repeatedly.
+- Full Go tests, race tests, and go vet passed.
+
+### Remaining limitations
+
+- Existing application write paths have not yet been migrated to use the fencing boundary.
+- Automatic failover remains disabled.
+- The three simulated regions share one physical development environment.
+- Independent geographic failure domains have not been demonstrated.
+
+### Latest verified Git state
+
+- Experiment 68: `4a0bc6e`
+- Documentation update: `458b5c9`
+- Branch: `feature/independent-monitoring`
