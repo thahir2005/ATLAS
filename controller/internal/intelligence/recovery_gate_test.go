@@ -237,3 +237,47 @@ func TestRecoveryGateIndependentFaultInjection(t *testing.T) {
 		}
 	})
 }
+
+func FuzzRecoveryGateSafetyInvariants(f *testing.F) {
+	f.Add([]byte{1, 1, 1, 1, 1, 1, 1, 1})
+	f.Add([]byte{0, 0, 0, 0, 0, 0, 0, 0})
+	f.Add([]byte{1, 0, 1, 0, 1, 0, 1, 0})
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		input := validRecoveryGateInput()
+
+		value := func(i int) byte {
+			if len(data) == 0 {
+				return 0
+			}
+			return data[i%len(data)]
+		}
+
+		input.TargetApplication = ApplicationStatus(value(0))
+		input.TargetNetwork = NetworkStatus(value(1))
+		input.TargetDatabase = DatabaseStatus(value(2))
+		input.SourceResourceFenced = value(3)%2 == 1
+		input.Decision.AutomaticFailoverAllowed = value(4)%2 == 1
+		input.Decision.HumanApprovalRequiredBeforeFailover = value(5)%2 == 1
+		input.Decision.Region = string([]byte{value(6)})
+		input.TargetRegion = string([]byte{value(7)})
+
+		result := EvaluateRecoveryGate(input)
+
+		if result.ExecutionAllowed {
+			t.Fatal("execution must never be authorized")
+		}
+		if !result.HumanApprovalRequired {
+			t.Fatal("human approval must always be required")
+		}
+		if result.ReadyForHumanReview != (result.Status == RecoveryGateReady) {
+			t.Fatal("status and readiness are inconsistent")
+		}
+		if result.Status != RecoveryGateReady && result.Status != RecoveryGateBlocked {
+			t.Fatalf("unexpected gate status: %s", result.Status)
+		}
+		if len(result.Checks) != 8 {
+			t.Fatalf("expected 8 checks, got %d", len(result.Checks))
+		}
+	})
+}
