@@ -1,6 +1,9 @@
 package intelligence
 
-import "testing"
+import (
+	"sync"
+	"testing"
+)
 
 func validRecoveryGateInput() RecoveryGateInput {
 	return RecoveryGateInput{
@@ -280,4 +283,45 @@ func FuzzRecoveryGateSafetyInvariants(f *testing.F) {
 			t.Fatalf("expected 8 checks, got %d", len(result.Checks))
 		}
 	})
+}
+
+func TestRecoveryGateConcurrentEvaluation(t *testing.T) {
+	input := validRecoveryGateInput()
+	const workers = 100
+
+	var wg sync.WaitGroup
+	errs := make(chan string, workers)
+
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+
+		go func() {
+			defer wg.Done()
+
+			result := EvaluateRecoveryGate(input)
+
+			if result.Status != RecoveryGateReady {
+				errs <- "expected READY status"
+			}
+			if result.ExecutionAllowed {
+				errs <- "execution must never be authorized"
+			}
+			if !result.HumanApprovalRequired {
+				errs <- "human approval must always be required"
+			}
+			if !result.ReadyForHumanReview {
+				errs <- "ready-for-review invariant violated"
+			}
+			if len(result.Checks) != 8 {
+				errs <- "expected exactly 8 safety checks"
+			}
+		}()
+	}
+
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		t.Error(err)
+	}
 }
