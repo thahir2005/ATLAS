@@ -477,3 +477,28 @@ restarting the regional API process.
 This validates repeated PostgreSQL container restart recovery in the
 local development environment. It does not establish automatic database
 failover, multi-host resilience, or geographic high availability.
+
+
+## Experiment 79 — Database Connection-Pool Exhaustion and Recovery
+
+### Objective
+Verify bounded pgx connection-pool behavior under exhaustion and
+successful recovery after a connection is released.
+
+### Execution and Results
+- Configured a PostgreSQL integration-test pool with MaxConns=4.
+- Successfully acquired all four connections.
+- Verified a fifth acquisition timed out.
+- Released one acquired connection.
+- Successfully acquired another connection within the recovery timeout.
+- Ran the test with the Go race detector.
+
+### Result
+PASS — pool exhaustion was enforced and connection acquisition recovered
+after releasing a connection.
+
+### Scope and Limitations
+This validates pgxpool acquisition limits and recovery using a dedicated
+integration-test pool. It does not establish that the live API pool was
+exhausted under production request traffic or validate production load
+capacity.

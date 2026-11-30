@@ -570,3 +570,65 @@ func TestRegionalRecoveryAfterServerAndDatabasePoolRestart(t *testing.T) {
 	t.Logf("Recovery verified: resource=%s survived API restart and pool replacement; stale token rejected; current token accepted",
 		resourceID)
 }
+
+// TestDatabasePoolExhaustionAndRecovery verifies that a bounded pgx pool
+// rejects an acquisition when exhausted and recovers after a connection
+// is released.
+func TestDatabasePoolExhaustionAndRecovery(t *testing.T) {
+	dsn := os.Getenv("ATLAS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set ATLAS_TEST_DATABASE_URL to run PostgreSQL integration test")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatalf("parse database config: %v", err)
+	}
+	config.MaxConns = 4
+	config.MinConns = 0
+
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatalf("create bounded pool: %v", err)
+	}
+	defer pool.Close()
+
+	connections := make([]*pgxpool.Conn, 0, 4)
+	for i := 0; i < 4; i++ {
+		conn, err := pool.Acquire(ctx)
+		if err != nil {
+			t.Fatalf("acquire connection %d: %v", i+1, err)
+		}
+		connections = append(connections, conn)
+	}
+
+	if got := pool.Stat().AcquiredConns(); got != 4 {
+		t.Fatalf("expected 4 acquired connections, got %d", got)
+	}
+
+	acquireCtx, acquireCancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer acquireCancel()
+	if _, err := pool.Acquire(acquireCtx); err == nil {
+		t.Fatal("expected fifth acquisition to time out")
+	}
+
+	connections[0].Release()
+	connections = connections[1:]
+
+	recoveryCtx, recoveryCancel := context.WithTimeout(ctx, 3*time.Second)
+	defer recoveryCancel()
+	recovered, err := pool.Acquire(recoveryCtx)
+	if err != nil {
+		t.Fatalf("pool did not recover after release: %v", err)
+	}
+	recovered.Release()
+
+	for _, conn := range connections {
+		conn.Release()
+	}
+
+	t.Log("PASS: four connections acquired, fifth timed out, pool recovered after release")
+}
