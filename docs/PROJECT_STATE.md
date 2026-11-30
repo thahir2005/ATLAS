@@ -9,9 +9,9 @@ ATLAS - Production-oriented DevOps/SRE infrastructure project.
 - Working directory: ~/atlas
 
 ## Current Git State
-- Latest committed baseline before Experiment 69: 5bceff0.
+- Latest committed baseline before Experiment 70: 1c51885.
 - Branch: feature/independent-monitoring.
-- Experiment 69 implementation is currently uncommitted.
+- Experiment 70 implementation and documentation are currently uncommitted.
 - Remote synchronization will be verified after committing.
 
 ## Engineering Principles
@@ -66,8 +66,8 @@ Experiment 67 validation:
 - Docker
 
 ## Next Action
-Connect authoritative etcd leadership changes to PostgreSQL fencing-token
-advancement, with safe handling of leadership transitions and failures.
+Extend PostgreSQL resource-side fencing to all relevant application write
+paths, and continue validating leadership transitions and recovery safety.
 Keep automatic failover disabled and human approval mandatory.
 
 ## Working Protocol
@@ -151,5 +151,68 @@ regional API.
   independent geographic failure domains have not been demonstrated.
 
 ### Git status
-- Experiment 69 implementation is not yet committed.
+- Experiment 69 implementation committed as `1c51885`.
+- Branch: `feature/independent-monitoring`.
+
+
+## Experiment 70 — etcd-to-PostgreSQL Fencing Integration
+
+Connected etcd leadership acquisition to PostgreSQL resource-side fencing.
+
+### Implementation
+- Added an injectable `TokenAdvancer` interface to the consensus manager.
+- After acquiring the etcd mutex and registering the etcd fencing token,
+  the manager advances the PostgreSQL fencing token before returning
+  leadership to the caller.
+- PostgreSQL advancement failure causes acquisition to fail and the manager
+  attempts to release the etcd mutex and close the session.
+- The manager verifies etcd leadership again after successful PostgreSQL
+  advancement.
+- The `atlas-lease` command now requires a PostgreSQL DSN through
+  `--postgres-dsn` or `ATLAS_DATABASE_URL`.
+- The lease command initializes the fencing schema and checks database
+  connectivity before attempting leadership.
+- PostgreSQL fencing remains optional for other consensus-manager callers
+  through dependency injection; the lease CLI refuses etcd-only operation.
+
+### Automated validation
+- `go test ./...` — PASS.
+- `go test -race ./...` — PASS.
+- `go vet ./...` — PASS.
+- `git diff --check` — PASS.
+
+### Live etcd and PostgreSQL validation
+Test environment:
+- Temporary etcd 3.5.18 single-node container.
+- PostgreSQL 16 test container.
+- Isolated database: `atlas_exp70`.
+
+Results:
+- Normal leadership acquisition: etcd fencing token 2 was advanced in
+  PostgreSQL before `LEADERSHIP_ACQUIRED`.
+- First protected write was accepted using token 2.
+- PostgreSQL token was deliberately raised to 999999; a subsequent lease
+  acquisition failed with `fencing token cannot move backwards`.
+- The failed acquisition did not log `LEADERSHIP_ACQUIRED`.
+- After restoring the test database token to 17, a fresh acquisition
+  succeeded with token 24.
+- The first protected write was accepted using token 24.
+- Final PostgreSQL fencing row was verified to contain token 24.
+
+### Remaining limitations
+- The live etcd validation used a temporary single-node etcd instance; it
+  does not demonstrate quorum behavior or a multi-node etcd failure.
+- The lease CLI is integrated with PostgreSQL fencing, but all regional
+  application write paths have not yet been migrated to use the same
+  resource-side fencing boundary.
+- The fencing token is advanced after a new etcd leader acquires the mutex.
+  This does not independently eliminate the interval between old-leader
+  lease expiry and successful resource-side token advancement.
+- Automatic failover remains disabled.
+- Human approval remains mandatory.
+- Three simulated regions still share one physical development environment;
+  independent geographic failure domains have not been demonstrated.
+
+### Git status
+- Experiment 70 implementation and documentation are not yet committed.
 - Branch: `feature/independent-monitoring`.

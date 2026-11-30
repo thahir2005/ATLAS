@@ -9,9 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	clientv3 "go.etcd.io/etcd/client/v3"
 
 	"atlas.local/control-plane/controller/internal/consensus"
+	"atlas.local/control-plane/pkg/databasefencing"
 )
 
 func main() {
@@ -29,6 +31,11 @@ func run() error {
 		"comma-separated etcd client endpoints",
 	)
 	ttl := flag.Int("ttl", 10, "leadership lease TTL in seconds")
+	postgresDSN := flag.String(
+		"postgres-dsn",
+		os.Getenv("ATLAS_DATABASE_URL"),
+		"PostgreSQL DSN for mandatory resource-side fencing",
+	)
 	resourceKey := flag.String(
 		"key",
 		"/atlas/resources/active-region",
@@ -58,6 +65,9 @@ func run() error {
 	if *ttl < 3 {
 		return errors.New("--ttl must be at least 3 seconds")
 	}
+	if strings.TrimSpace(*postgresDSN) == "" {
+		return errors.New("--postgres-dsn or ATLAS_DATABASE_URL is required; refusing etcd-only leadership")
+	}
 	if *firstValue == "" {
 		*firstValue = *region + "-leader"
 	}
@@ -79,8 +89,33 @@ func run() error {
 	}
 	defer client.Close()
 
+	databaseCtx, cancelDatabase := context.WithTimeout(
+		context.Background(),
+		10*time.Second,
+	)
+	defer cancelDatabase()
+
+	databasePool, err := pgxpool.New(databaseCtx, *postgresDSN)
+	if err != nil {
+		return fmt.Errorf("create PostgreSQL pool: %w", err)
+	}
+	defer databasePool.Close()
+
+	if err := databasePool.Ping(databaseCtx); err != nil {
+		return fmt.Errorf("PostgreSQL is required for leadership fencing: %w", err)
+	}
+
+	fencingStore, err := databasefencing.NewFencingStore(databasePool)
+	if err != nil {
+		return fmt.Errorf("create PostgreSQL fencing store: %w", err)
+	}
+	if err := fencingStore.EnsureSchema(databaseCtx); err != nil {
+		return fmt.Errorf("initialize PostgreSQL fencing: %w", err)
+	}
+
 	manager, err := consensus.NewManager(client, consensus.Config{
-		TTL: *ttl,
+		TTL:             *ttl,
+		FencingAdvancer: fencingStore,
 	})
 	if err != nil {
 		return fmt.Errorf("create leadership manager: %w", err)

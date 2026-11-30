@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"go.etcd.io/etcd/client/v3/concurrency"
@@ -22,17 +23,23 @@ const (
 	DefaultFenceKey = "/atlas/fencing/last-token"
 )
 
+type TokenAdvancer interface {
+	AdvanceToken(context.Context, int64) error
+}
+
 type Config struct {
-	TTL        int
-	LockKey    string
-	FencingKey string
+	TTL             int
+	LockKey         string
+	FencingKey      string
+	FencingAdvancer TokenAdvancer
 }
 
 type Manager struct {
-	client     *clientv3.Client
-	ttl        int
-	lockKey    string
-	fencingKey string
+	client          *clientv3.Client
+	ttl             int
+	lockKey         string
+	fencingKey      string
+	fencingAdvancer TokenAdvancer
 }
 
 type Leadership struct {
@@ -72,10 +79,11 @@ func NewManager(client *clientv3.Client, cfg Config) (*Manager, error) {
 	}
 
 	return &Manager{
-		client:     client,
-		ttl:        cfg.TTL,
-		lockKey:    cfg.LockKey,
-		fencingKey: cfg.FencingKey,
+		client:          client,
+		ttl:             cfg.TTL,
+		lockKey:         cfg.LockKey,
+		fencingKey:      cfg.FencingKey,
+		fencingAdvancer: cfg.FencingAdvancer,
 	}, nil
 }
 
@@ -97,8 +105,7 @@ func (m *Manager) Acquire(ctx context.Context) (*Leadership, error) {
 
 	header := mutex.Header()
 	if header == nil || header.Revision <= 0 {
-		_ = mutex.Unlock(context.Background())
-		_ = session.Close()
+		cleanupAcquiredLeadership(mutex, session)
 		return nil, errors.New("etcd returned an invalid leadership revision")
 	}
 
@@ -111,17 +118,59 @@ func (m *Manager) Acquire(ctx context.Context) (*Leadership, error) {
 		m.fencingKey,
 		token,
 	); err != nil {
-		_ = mutex.Unlock(context.Background())
-		_ = session.Close()
-		return nil, fmt.Errorf("register fencing token: %w", err)
+		cleanupAcquiredLeadership(mutex, session)
+		return nil, fmt.Errorf("register etcd fencing token: %w", err)
 	}
 
-	return &Leadership{
+	if err := advanceResourceToken(ctx, m.fencingAdvancer, token); err != nil {
+		cleanupAcquiredLeadership(mutex, session)
+		return nil, fmt.Errorf("advance PostgreSQL fencing token: %w", err)
+	}
+
+	leadership := &Leadership{
 		manager: m,
 		session: session,
 		mutex:   mutex,
 		token:   token,
-	}, nil
+	}
+
+	if m.fencingAdvancer != nil {
+		isLeader, err := leadership.IsLeader(ctx)
+		if err != nil {
+			cleanupAcquiredLeadership(mutex, session)
+			return nil, fmt.Errorf("verify leadership after PostgreSQL fencing: %w", err)
+		}
+		if !isLeader {
+			cleanupAcquiredLeadership(mutex, session)
+			return nil, ErrNotLeader
+		}
+	}
+
+	return leadership, nil
+}
+
+func advanceResourceToken(
+	ctx context.Context,
+	advancer TokenAdvancer,
+	token int64,
+) error {
+	if token <= 0 {
+		return errors.New("fencing token must be positive")
+	}
+	if advancer == nil {
+		return nil
+	}
+	return advancer.AdvanceToken(ctx, token)
+}
+
+func cleanupAcquiredLeadership(
+	mutex *concurrency.Mutex,
+	session *concurrency.Session,
+) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = mutex.Unlock(ctx)
+	_ = session.Close()
 }
 
 func registerFencingToken(

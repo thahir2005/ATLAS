@@ -1,6 +1,7 @@
 package consensus
 
 import (
+	"context"
 	"errors"
 	"math"
 	"testing"
@@ -107,5 +108,48 @@ func TestValidateProtectedKey(t *testing.T) {
 				t.Fatalf("got error %v, want %v", err, tt.want)
 			}
 		})
+	}
+}
+
+type testTokenAdvancer struct {
+	token int64
+	err   error
+}
+
+func (f *testTokenAdvancer) AdvanceToken(_ context.Context, token int64) error {
+	f.token = token
+	return f.err
+}
+
+func TestAdvanceResourceTokenPassesEtcdToken(t *testing.T) {
+	advancer := &testTokenAdvancer{}
+	if err := advanceResourceToken(context.Background(), advancer, 809); err != nil {
+		t.Fatal(err)
+	}
+	if advancer.token != 809 {
+		t.Fatalf("advanced token = %d, want 809", advancer.token)
+	}
+}
+
+func TestAdvanceResourceTokenFailsClosed(t *testing.T) {
+	expected := errors.New("PostgreSQL unavailable")
+	advancer := &testTokenAdvancer{err: expected}
+
+	err := advanceResourceToken(context.Background(), advancer, 810)
+	if !errors.Is(err, expected) {
+		t.Fatalf("error = %v, want %v", err, expected)
+	}
+}
+
+func TestAdvanceResourceTokenRejectsNonPositiveToken(t *testing.T) {
+	advancer := &testTokenAdvancer{}
+	if err := advanceResourceToken(context.Background(), advancer, 0); err == nil {
+		t.Fatal("expected non-positive token to be rejected")
+	}
+}
+
+func TestAdvanceResourceTokenAllowsNilAdvancer(t *testing.T) {
+	if err := advanceResourceToken(context.Background(), nil, 1); err != nil {
+		t.Fatalf("nil advancer should preserve manager unit-test compatibility: %v", err)
 	}
 }
