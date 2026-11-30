@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -221,4 +223,162 @@ func TestRegionalResourceCRUDAndFencing(t *testing.T) {
 			t.Fatalf("read after delete: expected 404, got %d", read.Code)
 		}
 	})
+}
+
+// TestConcurrentResourceWritesDuringFencingTransition exercises concurrent
+// regional writes while the authoritative PostgreSQL fencing token advances.
+func TestConcurrentResourceWritesDuringFencingTransition(t *testing.T) {
+	dsn := os.Getenv("ATLAS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set ATLAS_TEST_DATABASE_URL to run PostgreSQL integration test")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	if err := pool.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := databasefencing.NewFencingStore(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	var previousToken int64
+	if err := pool.QueryRow(ctx,
+		`SELECT token FROM atlas_fencing_state WHERE id=1`,
+	).Scan(&previousToken); err != nil {
+		t.Fatal(err)
+	}
+
+	oldToken := previousToken + 1
+	newToken := oldToken + 1
+	if err := store.AdvanceToken(ctx, oldToken); err != nil {
+		t.Fatal(err)
+	}
+
+	oldPool, oldRegion := databasePool, region
+	runID := fmt.Sprintf("loadtest-%d", time.Now().UnixNano())
+
+	databasePoolMu.Lock()
+	databasePool = pool
+	databasePoolMu.Unlock()
+	region = "concurrency-test"
+
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(),
+			`DELETE FROM atlas_resources WHERE id LIKE $1`, runID+"-%")
+		databasePoolMu.Lock()
+		databasePool = oldPool
+		databasePoolMu.Unlock()
+		region = oldRegion
+	})
+
+	t.Setenv("ATLAS_FENCING_ADMIN_TOKEN", "integration-test-secret")
+
+	const workers = 24
+	const writesPerWorker = 8
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var success atomic.Int64
+	var rejected atomic.Int64
+	var unexpected atomic.Int64
+
+	started := time.Now()
+
+	for worker := 0; worker < workers; worker++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			<-start
+
+			for iteration := 0; iteration < writesPerWorker; iteration++ {
+				id := fmt.Sprintf("%s-%d-%d", runID, worker, iteration)
+
+				body, _ := json.Marshal(map[string]any{
+					"id": id, "value": "concurrent-write", "token": oldToken,
+				})
+				req := httptest.NewRequest(http.MethodPost, "/resources",
+					bytes.NewReader(body))
+				req.Header.Set("Authorization", "Bearer integration-test-secret")
+				req.Header.Set("Content-Type", "application/json")
+
+				rec := httptest.NewRecorder()
+				resourcesHandler(rec, req)
+
+				switch rec.Code {
+				case http.StatusCreated:
+					success.Add(1)
+				case http.StatusConflict:
+					rejected.Add(1)
+				default:
+					unexpected.Add(1)
+					t.Logf("unexpected response %d: %s", rec.Code, rec.Body.String())
+				}
+			}
+		}(worker)
+	}
+
+	close(start)
+
+	// Advance the authoritative token while the workload is running.
+	if err := store.AdvanceToken(ctx, newToken); err != nil {
+		t.Fatalf("advance token during workload: %v", err)
+	}
+
+	wg.Wait()
+	elapsed := time.Since(started)
+	total := int64(workers * writesPerWorker)
+
+	t.Logf("Concurrent workload: workers=%d requests=%d duration=%s",
+		workers, total, elapsed)
+	t.Logf("Accepted=%d stale_rejected=%d unexpected=%d",
+		success.Load(), rejected.Load(), unexpected.Load())
+
+	if unexpected.Load() != 0 {
+		t.Fatalf("unexpected HTTP responses: %d", unexpected.Load())
+	}
+
+	// Once the new token is installed, every old-token write must be rejected.
+	body, _ := json.Marshal(map[string]any{
+		"id":    runID + "-post-transition",
+		"value": "must-be-rejected",
+		"token": oldToken,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/resources", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer integration-test-secret")
+	rec := httptest.NewRecorder()
+	resourcesHandler(rec, req)
+
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("old token after transition: expected 409, got %d: %s",
+			rec.Code, rec.Body.String())
+	}
+
+	// Verify the current fencing token can still write successfully.
+	body, _ = json.Marshal(map[string]any{
+		"id":    runID + "-current-token",
+		"value": "accepted",
+		"token": newToken,
+	})
+	req = httptest.NewRequest(http.MethodPost, "/resources", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer integration-test-secret")
+	rec = httptest.NewRecorder()
+	resourcesHandler(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("current token: expected 201, got %d: %s",
+			rec.Code, rec.Body.String())
+	}
 }

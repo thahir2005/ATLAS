@@ -300,3 +300,34 @@ previous leader after a successor advances the resource-side fencing token.
 - Resource mutation requests currently carry the fencing token in their JSON body and use the shared fencing-admin bearer credential. A production design should authenticate regional application clients separately and deliver fencing tokens only through a trusted internal control-plane path.
 - The three simulated regions still share one physical development environment; this does not demonstrate geographically independent failure domains.
 - No automatic failover is authorized by this API. Existing human-approval recovery gates remain unchanged.
+
+## Experiment 73 — Concurrent Fencing and Failure Testing
+
+### Workload
+- Added `TestConcurrentResourceWritesDuringFencingTransition`.
+- Exercised the regional resource HTTP handler with 24 concurrent workers and 192 total create requests.
+- Advanced the authoritative PostgreSQL fencing token while the concurrent workload was running.
+
+### Live PostgreSQL result
+- Total requests: 192
+- Workload duration: 115.20 ms under the race detector (single observed run; not a benchmark guarantee)
+- Accepted requests: 0
+- Stale-token rejections: 192
+- Unexpected HTTP responses: 0
+- Old-token write after transition: HTTP 409, rejected
+- Current-token write after transition: HTTP 201, accepted
+
+All 192 concurrent requests reached the protected transaction after the new token had become authoritative in this run. This demonstrates stale-write rejection after token advancement, but does not measure a mixed pre-/post-transition race or establish a throughput benchmark.
+
+### Automated validation
+- Regional CRUD and concurrency integration tests — PASS against PostgreSQL.
+- `go test ./...` — PASS
+- `go test -race ./...` — PASS
+- Live PostgreSQL CRUD and concurrency integration tests under `go test -race` — PASS
+- `go vet ./...` — PASS
+- `git diff --check` — PASS
+
+### Remaining limitations
+- The test uses concurrent HTTP handler calls in one process and one shared PostgreSQL test database; it is not a multi-host or geographically distributed load test.
+- The 92.47 ms observation is a single test duration, not a production capacity or latency claim.
+- Existing shared bearer credential and client-supplied fencing-token limitations from Experiment 72 remain.
