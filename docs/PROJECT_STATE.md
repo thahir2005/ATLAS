@@ -427,3 +427,28 @@ reporting after a PostgreSQL container stop and restart. It does not
 validate automatic database failover, regional failover, data recovery
 from corruption, or multi-host geographic recovery. The test uses a
 shared local development environment.
+
+
+## Experiment 77 — PostgreSQL Restart and API Runtime Recovery
+
+### Objective
+Verify that the existing regional API process remains available and
+recovers database connectivity after PostgreSQL restarts.
+
+### Execution and Results
+- Confirmed API process PID 5870 was listening on port 38082.
+- Confirmed PostgreSQL was accepting connections.
+- Restarted the PostgreSQL test container.
+- Confirmed PostgreSQL returned to accepting connections.
+- Queried the API database health endpoint after recovery.
+- API returned HTTP 200 with `healthy` and `connected`.
+- Confirmed the API listener remained on port 38082 with the same PID.
+
+### Result
+PASS — the API process remained running and reported healthy database
+connectivity after the PostgreSQL container restart.
+
+### Scope and Limitations
+This validates runtime database connectivity recovery using the existing
+API process and PostgreSQL connection pool. It does not validate
+automatic database failover or multi-host recovery.
