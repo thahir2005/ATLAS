@@ -358,3 +358,39 @@ This experiment validates API-process restart and database connection-pool
 replacement against the same PostgreSQL database. It does not simulate a
 PostgreSQL server crash, database failover, host failure, or geographic
 recovery. The regional environments still share the development environment.
+
+## Experiment 75 — PostgreSQL Process Restart and Persistence
+
+### Objective
+Validate PostgreSQL recovery after an actual database container restart
+and verify that committed data remains available.
+
+### Environment
+- PostgreSQL: `postgres:16-alpine`
+- Test container: `atlas-pg-fencing-test`
+- Test database: `atlas_exp70`
+
+### Execution and Results
+- Confirmed PostgreSQL was accepting connections before restart.
+- Inserted a uniquely identified persistence probe.
+- Restarted the PostgreSQL container.
+- Confirmed PostgreSQL returned to accepting connections.
+- Queried the persistence probe successfully after restart.
+- Ran regional API integration tests after the database restart.
+- Regional resource CRUD and fencing tests passed.
+- Concurrent fencing test passed: 24 workers, 192 requests,
+  192 stale rejections, zero unexpected results.
+- API server and database-pool recovery integration test passed.
+
+### Automated Validation
+- `go test ./...` — PASS
+- `go test -race ./...` — PASS
+- `go vet ./...` — PASS
+- `git diff --check` — PASS
+
+### Scope and Limitations
+This experiment verifies a real PostgreSQL container restart and
+persistence, followed by API integration tests against the recovered
+database. It does not yet verify an API request made during the actual
+PostgreSQL outage, automatic database failover, or multi-host recovery.
+The test uses a shared local development environment.
