@@ -263,3 +263,40 @@ previous leader after a successor advances the resource-side fencing token.
 ### Git status
 - Experiment 71 implementation and documentation are not yet committed.
 - Branch: `feature/independent-monitoring`.
+
+## Experiment 72 — Fenced Regional Resource API
+
+### Implementation
+- Added the `atlas_resources` PostgreSQL table to the shared fencing schema.
+- Added regional resource endpoints:
+  - `POST /resources` creates a resource.
+  - `GET /resources/{id}` reads a resource scoped to the serving region.
+  - `PUT /resources/{id}` updates a resource.
+  - `DELETE /resources/{id}` deletes a resource.
+- Every mutation runs inside `FencingStore.WithFencedTransaction`, which validates the supplied fencing token while holding the authoritative fencing row lock in the same PostgreSQL transaction as the resource mutation.
+- Resource writes are scoped to the configured region. Resource IDs are globally unique in the table.
+- Resource endpoints use the existing `ATLAS_FENCING_ADMIN_TOKEN` bearer authentication. This is shared with fencing administration and is a known security limitation; separate application and fencing-administration credentials are still required before production exposure.
+- Reads require authentication but do not require a fencing token because they do not mutate state.
+- DELETE accepts a token-only JSON body.
+
+### Live PostgreSQL validation
+- PostgreSQL-backed HTTP integration test passed against the `atlas_exp70` test database.
+- Verified create, read, update, read-after-update, and delete.
+- Stale-token create returned HTTP 409 and created no resource.
+- Stale-token update returned HTTP 409 and left the existing value unchanged.
+- Duplicate create returned HTTP 409.
+- Missing bearer credential returned HTTP 401.
+- Unsupported HTTP method returned HTTP 405.
+- The integration test is gated by `ATLAS_TEST_DATABASE_URL`; without it, the live test is skipped.
+
+### Automated validation
+- `go test ./...` — PASS
+- `go test -race ./...` — PASS
+- `go vet ./...` — PASS
+- `git diff --check` — PASS
+
+### Remaining limitations
+- This is a regional resource registry workflow, not migration of a pre-existing business CRUD service; the repository had no other application database mutation paths.
+- Resource mutation requests currently carry the fencing token in their JSON body and use the shared fencing-admin bearer credential. A production design should authenticate regional application clients separately and deliver fencing tokens only through a trusted internal control-plane path.
+- The three simulated regions still share one physical development environment; this does not demonstrate geographically independent failure domains.
+- No automatic failover is authorized by this API. Existing human-approval recovery gates remain unchanged.

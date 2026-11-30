@@ -153,6 +153,8 @@ func main() {
 	http.HandleFunc("/db/health", databaseHealthHandler)
 	http.HandleFunc("/db/fencing/advance", fencingAdvanceHandler)
 	http.HandleFunc("/db/protected-write", protectedWriteHandler)
+	http.HandleFunc("/resources", resourcesHandler)
+	http.HandleFunc("/resources/", resourcesHandler)
 	http.HandleFunc("/version", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{

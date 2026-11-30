@@ -42,6 +42,14 @@ func (s *FencingStore) EnsureSchema(ctx context.Context) error {
 			value TEXT NOT NULL,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 		);
+
+		CREATE TABLE IF NOT EXISTS atlas_resources (
+			id TEXT PRIMARY KEY,
+			region TEXT NOT NULL,
+			value TEXT NOT NULL,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+		);
 	`)
 	if err != nil {
 		return fmt.Errorf("initialize PostgreSQL fencing state: %w", err)
