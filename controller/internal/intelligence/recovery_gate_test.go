@@ -1,6 +1,7 @@
 package intelligence
 
 import (
+	"fmt"
 	"sync"
 	"testing"
 )
@@ -323,5 +324,88 @@ func TestRecoveryGateConcurrentEvaluation(t *testing.T) {
 
 	for err := range errs {
 		t.Error(err)
+	}
+}
+
+func TestRecoveryGateConcurrentIsolation(t *testing.T) {
+	const workers = 100
+
+	type testCase struct {
+		input    RecoveryGateInput
+		expected string
+	}
+
+	type testResult struct {
+		index  int
+		result RecoveryGateResult
+	}
+
+	cases := make([]testCase, workers)
+	results := make(chan testResult, workers)
+
+	for i := range cases {
+		input := validRecoveryGateInput()
+		input.Decision.Region = fmt.Sprintf("source-%d", i)
+		input.TargetRegion = fmt.Sprintf("target-%d", i)
+
+		expected := RecoveryGateReady
+		if i >= workers/2 {
+			input.TargetApplication = ApplicationUnhealthy
+			expected = RecoveryGateBlocked
+		}
+
+		cases[i] = testCase{input: input, expected: expected}
+	}
+
+	var wg sync.WaitGroup
+
+	for i, tc := range cases {
+		wg.Add(1)
+
+		go func(index int, tc testCase) {
+			defer wg.Done()
+			results <- testResult{
+				index:  index,
+				result: EvaluateRecoveryGate(tc.input),
+			}
+		}(i, tc)
+	}
+
+	wg.Wait()
+	close(results)
+
+	seen := make([]bool, workers)
+
+	for item := range results {
+		i := item.index
+		result := item.result
+		seen[i] = true
+
+		if result.Status != cases[i].expected {
+			t.Errorf("case %d: expected %s, got %s",
+				i, cases[i].expected, result.Status)
+		}
+		if result.SourceRegion != cases[i].input.Decision.Region ||
+			result.TargetRegion != cases[i].input.TargetRegion {
+			t.Errorf("case %d: evaluation data crossed between inputs", i)
+		}
+		if result.ExecutionAllowed {
+			t.Errorf("case %d: execution must never be authorized", i)
+		}
+		if !result.HumanApprovalRequired {
+			t.Errorf("case %d: human approval is mandatory", i)
+		}
+		if result.ReadyForHumanReview != (result.Status == RecoveryGateReady) {
+			t.Errorf("case %d: readiness/status mismatch", i)
+		}
+		if len(result.Checks) != 8 {
+			t.Errorf("case %d: expected 8 checks, got %d", i, len(result.Checks))
+		}
+	}
+
+	for i, ok := range seen {
+		if !ok {
+			t.Errorf("case %d: no result received", i)
+		}
 	}
 }
