@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"atlas.local/control-plane/pkg/databasefencing"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -68,16 +67,6 @@ func rotateDatabasePool(credentials *DatabaseCredentials) error {
 	if err := newPool.Ping(ctx); err != nil {
 		newPool.Close()
 		return fmt.Errorf("new database credentials were rejected; retaining previous pool: %w", err)
-	}
-
-	fencing, err := databasefencing.NewFencingStore(newPool)
-	if err != nil {
-		newPool.Close()
-		return err
-	}
-	if err := fencing.EnsureSchema(ctx); err != nil {
-		newPool.Close()
-		return fmt.Errorf("initialize database fencing: %w", err)
 	}
 
 	databasePoolMu.Lock()
@@ -146,45 +135,6 @@ func fencingStore() (*databasefencing.FencingStore, func(), error) {
 	return store, databasePoolMu.RUnlock, nil
 }
 
-func fencingAdvanceHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, `{"error":"POST required"}`, http.StatusMethodNotAllowed)
-		return
-	}
-	if !authorizeFencingRequest(w, r) {
-		return
-	}
-
-	var request struct {
-		Token int64 `json:"token"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&request); err != nil {
-		http.Error(w, `{"error":"invalid request body"}`, http.StatusBadRequest)
-		return
-	}
-
-	store, release, err := fencingStore()
-	if err != nil {
-		http.Error(w, `{"error":"database unavailable"}`, http.StatusServiceUnavailable)
-		return
-	}
-	defer release()
-
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
-	if err := store.AdvanceToken(ctx, request.Token); err != nil {
-		status := http.StatusBadRequest
-		if errors.Is(err, databasefencing.ErrTokenRegression) {
-			status = http.StatusConflict
-		}
-		http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), status)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"status": "token_advanced", "token": request.Token})
-}
-
 func protectedWriteHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, `{"error":"POST required"}`, http.StatusMethodNotAllowed)
@@ -224,13 +174,7 @@ func protectedWriteHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	err = store.WithFencedTransaction(ctx, request.Token, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx,
-			`INSERT INTO atlas_protected_records (region, value) VALUES ($1, $2)`,
-			region, request.Value,
-		)
-		return err
-	})
+	err = store.InsertProtectedRecord(ctx, request.Token, region, request.Value)
 	if err != nil {
 		status := http.StatusConflict
 		if !errors.Is(err, databasefencing.ErrStaleFencingToken) {

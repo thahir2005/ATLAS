@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -64,33 +66,22 @@ func (s *FencingStore) AdvanceToken(ctx context.Context, token int64) error {
 		return errors.New("fencing token must be positive")
 	}
 
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin fencing update: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
 	var current int64
-	if err := tx.QueryRow(ctx, `
-		SELECT token FROM atlas_fencing_state
-		WHERE id = 1 FOR UPDATE
-	`).Scan(&current); err != nil {
-		return fmt.Errorf("read current fencing token: %w", err)
-	}
-
-	if token < current {
-		return ErrTokenRegression
-	}
-
-	if token > current {
-		if _, err := tx.Exec(ctx, `
-			UPDATE atlas_fencing_state SET token = $1 WHERE id = 1
-		`, token); err != nil {
-			return fmt.Errorf("advance fencing token: %w", err)
+	err := s.pool.QueryRow(ctx,
+		`SELECT public.atlas_advance_fencing_token($1)`,
+		token,
+	).Scan(&current)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "regression") {
+			return ErrTokenRegression
 		}
+		return fmt.Errorf("advance PostgreSQL fencing token: %w", err)
 	}
-
-	return tx.Commit(ctx)
+	if current != token {
+		return fmt.Errorf("%w: requested=%d current=%d",
+			ErrTokenRegression, token, current)
+	}
+	return nil
 }
 
 // WithFencedTransaction serializes protected writes against token changes.
@@ -134,4 +125,71 @@ func (s *FencingStore) WithFencedTransaction(
 		return fmt.Errorf("commit protected write: %w", err)
 	}
 	return nil
+}
+
+// mapDatabaseError translates trusted fencing-function errors.
+func mapDatabaseError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		if pgErr.Code == "P0001" && strings.Contains(strings.ToLower(pgErr.Message), "stale fencing token") {
+			return fmt.Errorf("%w: %s", ErrStaleFencingToken, pgErr.Message)
+		}
+		if pgErr.Code == "P0001" && strings.Contains(strings.ToLower(pgErr.Message), "regression") {
+			return fmt.Errorf("%w: %s", ErrTokenRegression, pgErr.Message)
+		}
+	}
+	return err
+}
+
+// CreateResource performs a resource insert through the database fencing boundary.
+func (s *FencingStore) CreateResource(ctx context.Context, token int64, id, region, value string) error {
+	if token <= 0 {
+		return errors.New("fencing token must be positive")
+	}
+	_, err := s.pool.Exec(ctx,
+		`SELECT public.atlas_create_resource($1, $2, $3, $4)`,
+		token, id, region, value,
+	)
+	return mapDatabaseError(err)
+}
+
+// UpdateResource performs a resource update through the database fencing boundary.
+func (s *FencingStore) UpdateResource(ctx context.Context, token int64, id, region, value string) (bool, error) {
+	if token <= 0 {
+		return false, errors.New("fencing token must be positive")
+	}
+	var updated bool
+	err := s.pool.QueryRow(ctx,
+		`SELECT public.atlas_update_resource($1, $2, $3, $4)`,
+		token, id, region, value,
+	).Scan(&updated)
+	return updated, mapDatabaseError(err)
+}
+
+// DeleteResource performs a resource deletion through the database fencing boundary.
+func (s *FencingStore) DeleteResource(ctx context.Context, token int64, id, region string) (bool, error) {
+	if token <= 0 {
+		return false, errors.New("fencing token must be positive")
+	}
+	var deleted bool
+	err := s.pool.QueryRow(ctx,
+		`SELECT public.atlas_delete_resource($1, $2, $3)`,
+		token, id, region,
+	).Scan(&deleted)
+	return deleted, mapDatabaseError(err)
+}
+
+// InsertProtectedRecord writes through the database fencing boundary.
+func (s *FencingStore) InsertProtectedRecord(ctx context.Context, token int64, region, value string) error {
+	if token <= 0 {
+		return errors.New("fencing token must be positive")
+	}
+	_, err := s.pool.Exec(ctx,
+		`SELECT public.atlas_insert_protected_record($1, $2, $3)`,
+		token, region, value,
+	)
+	return mapDatabaseError(err)
 }

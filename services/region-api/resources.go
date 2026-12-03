@@ -120,18 +120,10 @@ func createResource(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := requestContext(r)
 	defer cancel()
 
-	err := store.WithFencedTransaction(ctx, request.Token, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx,
-			`INSERT INTO atlas_resources(id, region, value) VALUES($1, $2, $3)`,
-			request.ID, region, request.Value)
-		if err != nil {
-			if strings.Contains(strings.ToLower(err.Error()), "duplicate key") {
-				return errResourceExists
-			}
-			return err
-		}
-		return nil
-	})
+	err := store.CreateResource(ctx, request.Token, request.ID, region, request.Value)
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "duplicate key") {
+		err = errResourceExists
+	}
 	if err != nil {
 		resourceWriteError(w, err)
 		return
@@ -185,19 +177,10 @@ func updateResource(w http.ResponseWriter, r *http.Request, id string) {
 	ctx, cancel := requestContext(r)
 	defer cancel()
 
-	err := store.WithFencedTransaction(ctx, request.Token, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx,
-			`UPDATE atlas_resources SET value=$1, updated_at=now()
-			 WHERE id=$2 AND region=$3`,
-			request.Value, id, region)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return errResourceNotFound
-		}
-		return nil
-	})
+	updated, err := store.UpdateResource(ctx, request.Token, id, region, request.Value)
+	if err == nil && !updated {
+		err = errResourceNotFound
+	}
 	if err != nil {
 		resourceWriteError(w, err)
 		return
@@ -220,18 +203,10 @@ func deleteResource(w http.ResponseWriter, r *http.Request, id string) {
 	ctx, cancel := requestContext(r)
 	defer cancel()
 
-	err := store.WithFencedTransaction(ctx, request.Token, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx,
-			`DELETE FROM atlas_resources WHERE id=$1 AND region=$2`,
-			id, region)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return errResourceNotFound
-		}
-		return nil
-	})
+	deleted, err := store.DeleteResource(ctx, request.Token, id, region)
+	if err == nil && !deleted {
+		err = errResourceNotFound
+	}
 	if err != nil {
 		resourceWriteError(w, err)
 		return

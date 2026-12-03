@@ -109,9 +109,6 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("create PostgreSQL fencing store: %w", err)
 	}
-	if err := fencingStore.EnsureSchema(databaseCtx); err != nil {
-		return fmt.Errorf("initialize PostgreSQL fencing: %w", err)
-	}
 
 	manager, err := consensus.NewManager(client, consensus.Config{
 		TTL:             *ttl,

@@ -151,7 +151,6 @@ func main() {
 		respond(w, "available")
 	})
 	http.HandleFunc("/db/health", databaseHealthHandler)
-	http.HandleFunc("/db/fencing/advance", fencingAdvanceHandler)
 	http.HandleFunc("/db/protected-write", protectedWriteHandler)
 	http.HandleFunc("/resources", resourcesHandler)
 	http.HandleFunc("/resources/", resourcesHandler)
