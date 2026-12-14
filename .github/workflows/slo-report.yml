@@ -22,6 +22,10 @@ jobs:
         with:
           python-version: "3.x"
 
+      - name: Run SLO quality-gate unit tests
+        run: |
+          python3 -m unittest discover -s tests/slo -p 'test_*.py' -v
+
       - name: Start deterministic regional metrics fixture
         run: |
           python3 scripts/prometheus-slo-fixture.py \
