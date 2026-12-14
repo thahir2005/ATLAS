@@ -28,7 +28,7 @@ spec:
           {{- with secret "atlas/data/database" -}}
           username={{ .Data.data.username }}
           password={{ .Data.data.password }}
-          environment={{ .Data.data.environment }}
+          environment={{ .Data.data.environment }}\nfencing_admin_token={{ .Data.data.fencing_admin_token }}
           {{- end }}
     spec:
       volumes:
@@ -125,7 +125,7 @@ spec:
           {{- with secret "atlas/data/database" -}}
           username={{ .Data.data.username }}
           password={{ .Data.data.password }}
-          environment={{ .Data.data.environment }}
+          environment={{ .Data.data.environment }}\nfencing_admin_token={{ .Data.data.fencing_admin_token }}
           {{- end }}
     spec:
       volumes:
@@ -222,7 +222,7 @@ spec:
           {{- with secret "atlas/data/database" -}}
           username={{ .Data.data.username }}
           password={{ .Data.data.password }}
-          environment={{ .Data.data.environment }}
+          environment={{ .Data.data.environment }}\nfencing_admin_token={{ .Data.data.fencing_admin_token }}
           {{- end }}
     spec:
       volumes:

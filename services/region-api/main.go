@@ -20,9 +20,10 @@ type Response struct {
 }
 
 type DatabaseCredentials struct {
-	Username    string
-	Password    string
-	Environment string
+	Username          string
+	Password          string
+	Environment       string
+	FencingAdminToken string
 }
 
 var region string
@@ -45,9 +46,10 @@ func readVaultCredentials(path string) (*DatabaseCredentials, error) {
 	}
 
 	credentials := &DatabaseCredentials{
-		Username:    values["username"],
-		Password:    values["password"],
-		Environment: values["environment"],
+		Username:          values["username"],
+		Password:          values["password"],
+		Environment:       values["environment"],
+		FencingAdminToken: values["fencing_admin_token"],
 	}
 
 	if credentials.Username == "" || credentials.Password == "" || credentials.Environment == "" {
@@ -69,14 +71,19 @@ func loadVaultCredentials() error {
 	}
 
 	credentialsMu.RLock()
-	changed := dbCredentials == nil || *dbCredentials != *credentials
+	previous := dbCredentials
+	changed := previous == nil || *previous != *credentials
+	databaseChanged := previous == nil ||
+		previous.Username != credentials.Username ||
+		previous.Password != credentials.Password ||
+		previous.Environment != credentials.Environment
 	credentialsMu.RUnlock()
 
 	if !changed {
 		return nil
 	}
 
-	if os.Getenv("ATLAS_DATABASE_HOST") != "" {
+	if databaseChanged && os.Getenv("ATLAS_DATABASE_HOST") != "" {
 		if err := rotateDatabasePool(credentials); err != nil {
 			return err
 		}

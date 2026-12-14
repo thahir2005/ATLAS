@@ -106,6 +106,11 @@ func databaseHealthHandler(w http.ResponseWriter, r *http.Request) {
 
 func authorizeFencingRequest(w http.ResponseWriter, r *http.Request) bool {
 	expected := os.Getenv("ATLAS_FENCING_ADMIN_TOKEN")
+	credentialsMu.RLock()
+	if dbCredentials != nil && dbCredentials.FencingAdminToken != "" {
+		expected = dbCredentials.FencingAdminToken
+	}
+	credentialsMu.RUnlock()
 	if expected == "" {
 		http.Error(w, `{"error":"fencing API is not configured"}`, http.StatusServiceUnavailable)
 		return false
