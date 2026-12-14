@@ -260,3 +260,20 @@ The long-term goal is to evolve ATLAS into a more realistic distributed recovery
 ---
 
 **ATLAS — Observe failures. Coordinate recovery. Protect system integrity.**
+
+## Reproducible Regional API Demo
+
+Start the regional APIs:
+
+    docker compose up -d --build
+
+Run the regional smoke test:
+
+    ./scripts/validate-regional-apis.sh
+
+The validator checks API health and regional identity for Mumbai,
+Singapore, and Frankfurt. Database endpoint responses are reported
+separately and do not independently prove database connectivity.
+
+See [Regional API Demo](docs/REGIONAL_API_DEMO.md) for prerequisites,
+endpoints, troubleshooting, and validation boundaries.
