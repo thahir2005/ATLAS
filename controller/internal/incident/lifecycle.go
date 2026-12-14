@@ -56,6 +56,12 @@ func (m *Manager) Open(incident Incident, now time.Time) (ManagedIncident, bool,
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	release, err := m.lockAndReloadLocked()
+	if err != nil {
+		return ManagedIncident{}, false, err
+	}
+	defer release()
+
 	if existing, ok := m.incidents[key]; ok && existing.Status != Resolved {
 		previous := existing
 		existing.Incident.Evidence = incident.Evidence
@@ -89,6 +95,12 @@ func (m *Manager) Acknowledge(region, component string, now time.Time) (ManagedI
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	release, err := m.lockAndReloadLocked()
+	if err != nil {
+		return ManagedIncident{}, err
+	}
+	defer release()
+
 	item, ok := m.incidents[key]
 	if !ok || item.Status == Resolved {
 		return ManagedIncident{}, fmt.Errorf("active incident not found")
@@ -119,6 +131,12 @@ func (m *Manager) Resolve(region, component, evidence string, now time.Time) (Ma
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+
+	release, err := m.lockAndReloadLocked()
+	if err != nil {
+		return ManagedIncident{}, err
+	}
+	defer release()
 
 	item, ok := m.incidents[key]
 	if !ok || item.Status == Resolved {

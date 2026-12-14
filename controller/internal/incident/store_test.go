@@ -2,7 +2,9 @@ package incident
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -353,4 +355,70 @@ func TestPersistentManagerRejectsInvalidLifecycleInvariants(t *testing.T) {
 
 func timePointer(value time.Time) *time.Time {
 	return &value
+}
+
+// TestPersistentManagerIndependentProcessesPreserveAllWrites verifies
+// that separate OS processes cannot overwrite one another's updates.
+func TestPersistentManagerIndependentProcessesPreserveAllWrites(t *testing.T) {
+	if worker := os.Getenv("ATLAS_INCIDENT_WRITER"); worker != "" {
+		path := os.Getenv("ATLAS_INCIDENT_STORE")
+		manager, err := NewPersistentManager(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		incident := testManagedIncident()
+		incident.Region = worker
+		incident.Component = "application"
+
+		if _, created, err := manager.Open(incident, time.Now().UTC()); err != nil || !created {
+			t.Fatalf("writer %s failed: created=%v err=%v", worker, created, err)
+		}
+		return
+	}
+
+	path := filepath.Join(t.TempDir(), "incidents.json")
+	regions := []string{"Mumbai", "Singapore", "Frankfurt", "Tokyo"}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, len(regions))
+
+	for _, region := range regions {
+		wg.Add(1)
+		go func(region string) {
+			defer wg.Done()
+
+			cmd := exec.Command(os.Args[0], "-test.run=^TestPersistentManagerIndependentProcessesPreserveAllWrites$")
+			cmd.Env = append(os.Environ(),
+				"ATLAS_INCIDENT_WRITER="+region,
+				"ATLAS_INCIDENT_STORE="+path,
+			)
+			if output, err := cmd.CombinedOutput(); err != nil {
+				errs <- fmt.Errorf("writer %s: %w: %s", region, err, output)
+			}
+		}(region)
+	}
+
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		t.Error(err)
+	}
+
+	manager, err := NewPersistentManager(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	items := manager.List()
+	if len(items) != len(regions) {
+		t.Fatalf("lost process writes: got %d incidents, want %d", len(items), len(regions))
+	}
+
+	for _, region := range regions {
+		if _, exists := manager.Get(region, "application"); !exists {
+			t.Errorf("missing incident written by process %s", region)
+		}
+	}
 }

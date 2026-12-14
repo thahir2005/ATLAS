@@ -579,3 +579,34 @@ Added a concurrency-safe in-memory incident manager with deduplication by region
 **Status:** PASS — persistence and integration tests
 
 Connected incident lifecycle management to atlas-intel. Incident state is stored in an atomic JSON file and restored on startup. Confirmed application failures open or update deduplicated incidents; confirmed health recovery resolves active incidents with evidence. Reports include managed incident state. Persistence is local-file based, not replicated across hosts.
+
+
+## Experiment 85 — Cross-Process Incident Store Serialization
+
+**Date:** 2026-12-14
+**Status:** PASS — automated multi-process validation
+
+### Implementation
+- Added POSIX advisory file locking for persistent incident-store mutations.
+- Incident lifecycle operations acquire the lock and reload the latest persisted state before modifying it.
+- The lock is held across reload, mutation and atomic persistence.
+- Lock-file permissions are restricted to `0600`.
+- Added a subprocess integration test with four independent writers.
+
+### Validation
+- Four independent processes concurrently wrote incidents for Mumbai, Singapore, Frankfurt and Tokyo.
+- All four incidents were preserved after reload.
+- Incident package tests — PASS.
+- Incident package race detector — PASS.
+- Full Go test suite — PASS.
+- go vet — PASS.
+- git diff --check — PASS.
+
+### Limitations
+- File locking is local POSIX filesystem coordination, not distributed locking.
+- This does not provide cross-host consistency or replicated storage.
+- Get and List may return process-local snapshots until that manager reloads state.
+- Human approval remains mandatory; execution and automatic failover remain disabled.
+
+### Conclusion
+Persistent incident mutations are serialized across independent local processes, preventing concurrent writers from silently overwriting one another's updates under the tested conditions.
