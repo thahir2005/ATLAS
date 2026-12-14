@@ -1,0 +1,109 @@
+name: ATLAS SLO Report
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  slo-report:
+    name: Validate Regional SLO Reporting
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Start deterministic regional metrics fixture
+        run: |
+          python3 scripts/prometheus-slo-fixture.py \
+            > "$RUNNER_TEMP/fixture.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/fixture.pid"
+
+      - name: Configure isolated Prometheus
+        run: |
+          cat > "$RUNNER_TEMP/prometheus.yml" <<'EOF'
+          global:
+            scrape_interval: 5s
+          scrape_configs:
+            - job_name: atlas-controller
+              static_configs:
+                - targets: ["127.0.0.1:9101"]
+          EOF
+
+          docker run -d \
+            --name atlas-slo-prometheus \
+            --network host \
+            -v "$RUNNER_TEMP/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+            prom/prometheus:v3.5.0 \
+            --config.file=/etc/prometheus/prometheus.yml \
+            --storage.tsdb.retention.time=15d
+
+      - name: Wait for Prometheus and regional samples
+        run: |
+          python3 - <<'PY'
+          import json
+          import time
+          import urllib.request
+          import urllib.parse
+
+          base = "http://127.0.0.1:9090/api/v1/query"
+          queries = [
+              'up{job="atlas-controller"}',
+              'atlas_application_up{job="atlas-controller"}',
+              'atlas_database_up{job="atlas-controller"}',
+          ]
+
+          deadline = time.time() + 120
+          while time.time() < deadline:
+              try:
+                  for query in queries:
+                      url = base + "?" + urllib.parse.urlencode(
+                          {"query": query}
+                      )
+                      with urllib.request.urlopen(url, timeout=5) as r:
+                          result = json.load(r)["data"]["result"]
+                      expected = 1 if query.startswith("up{") else 3
+                      if len(result) != expected:
+                          raise RuntimeError(
+                              f"{query}: expected {expected}, got {len(result)}"
+                          )
+                  print("Prometheus and all regional metrics are ready.")
+                  break
+              except Exception:
+                  time.sleep(3)
+          else:
+              raise SystemExit("Prometheus metrics did not become ready.")
+          PY
+
+      - name: Generate SLO evidence report
+        run: |
+          mkdir -p artifacts
+          python3 scripts/report-slo.py \
+            --url http://127.0.0.1:9090 \
+            --window 1h | tee artifacts/atlas-slo-report.txt
+
+          grep -q "Frankfurt:" artifacts/atlas-slo-report.txt
+          grep -q "Mumbai:" artifacts/atlas-slo-report.txt
+          grep -q "Singapore:" artifacts/atlas-slo-report.txt
+          test "$(grep -c 'Availability among observed samples:' artifacts/atlas-slo-report.txt)" -eq 6
+
+      - name: Upload SLO report
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-slo-evidence
+          path: artifacts/atlas-slo-report.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Cleanup Prometheus
+        if: always()
+        run: docker rm -f atlas-slo-prometheus || true
