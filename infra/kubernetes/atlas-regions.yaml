@@ -17,7 +17,28 @@ spec:
       labels:
         app: mumbai-api
         region: mumbai
+      annotations:
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/agent-requests-cpu: "50m"
+        vault.hashicorp.com/template-static-secret-render-interval: "10s"
+        vault.hashicorp.com/role: "atlas-api"
+        vault.hashicorp.com/agent-service-account-token-volume-name: "vault-token"
+        vault.hashicorp.com/agent-inject-secret-db-creds: "atlas/data/database"
+        vault.hashicorp.com/agent-inject-template-db-creds: |
+          {{- with secret "atlas/data/database" -}}
+          username={{ .Data.data.username }}
+          password={{ .Data.data.password }}
+          environment={{ .Data.data.environment }}
+          {{- end }}
     spec:
+      volumes:
+        - name: vault-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: vault
+                  expirationSeconds: 3600
+                  path: token
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -29,6 +50,15 @@ spec:
           image: ghcr.io/thahir2005/atlas-region-api:sha-7ddb811c8ba0cb444113ea7381c77bcba7cd423a@sha256:db4f5a7d65c2746bc02854b9c9681ad3af8b80783e10cdcae4b8845952de2bea
           imagePullPolicy: IfNotPresent
           args: ["--listen=:8080", "--region=Mumbai"]
+          env:
+            - name: ATLAS_DB_CREDENTIALS_FILE
+              value: /vault/secrets/db-creds
+            - name: ATLAS_DATABASE_HOST
+              value: "172.19.0.1"
+            - name: ATLAS_DATABASE_PORT
+              value: "15432"
+            - name: ATLAS_DATABASE_NAME
+              value: "atlasdb"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -84,7 +114,28 @@ spec:
       labels:
         app: singapore-api
         region: singapore
+      annotations:
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/agent-requests-cpu: "50m"
+        vault.hashicorp.com/template-static-secret-render-interval: "10s"
+        vault.hashicorp.com/role: "atlas-api"
+        vault.hashicorp.com/agent-service-account-token-volume-name: "vault-token"
+        vault.hashicorp.com/agent-inject-secret-db-creds: "atlas/data/database"
+        vault.hashicorp.com/agent-inject-template-db-creds: |
+          {{- with secret "atlas/data/database" -}}
+          username={{ .Data.data.username }}
+          password={{ .Data.data.password }}
+          environment={{ .Data.data.environment }}
+          {{- end }}
     spec:
+      volumes:
+        - name: vault-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: vault
+                  expirationSeconds: 3600
+                  path: token
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -96,6 +147,15 @@ spec:
           image: ghcr.io/thahir2005/atlas-region-api:sha-7ddb811c8ba0cb444113ea7381c77bcba7cd423a@sha256:db4f5a7d65c2746bc02854b9c9681ad3af8b80783e10cdcae4b8845952de2bea
           imagePullPolicy: IfNotPresent
           args: ["--listen=:8080", "--region=Singapore"]
+          env:
+            - name: ATLAS_DB_CREDENTIALS_FILE
+              value: /vault/secrets/db-creds
+            - name: ATLAS_DATABASE_HOST
+              value: "172.19.0.1"
+            - name: ATLAS_DATABASE_PORT
+              value: "15432"
+            - name: ATLAS_DATABASE_NAME
+              value: "atlasdb"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
