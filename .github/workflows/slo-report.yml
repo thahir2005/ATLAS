@@ -89,7 +89,7 @@ jobs:
           mkdir -p artifacts
           python3 scripts/report-slo.py \
             --url http://127.0.0.1:9090 \
-            --window 1h | tee artifacts/atlas-slo-report.txt
+            --window 1h --min-coverage 95 --strict | tee artifacts/atlas-slo-report.txt
 
           grep -q "Frankfurt:" artifacts/atlas-slo-report.txt
           grep -q "Mumbai:" artifacts/atlas-slo-report.txt
