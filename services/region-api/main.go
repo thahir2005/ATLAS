@@ -93,8 +93,7 @@ func loadVaultCredentials() error {
 	dbCredentials = credentials
 	credentialsMu.Unlock()
 
-	log.Printf("Vault credentials loaded or refreshed: username=%s environment=%s",
-		credentials.Username, credentials.Environment)
+	log.Printf("Vault credentials loaded or refreshed")
 
 	return nil
 }
