@@ -54,3 +54,21 @@ database connectivity have been validated.
 
 ATLAS is a functional engineering lab prototype, not yet
 production-ready or fully validated as multi-region HA.
+
+## Final Validation Update — 2026-12-14
+
+### Verified
+- Argo CD application: Synced and Healthy at commit b64b9e8.
+- Frankfurt, Mumbai, Singapore Deployments: Synced.
+- All three regional API database health endpoints: healthy and connected.
+- Vault fencing-token credential parsing unit test: PASS.
+- Full Go test suite: PASS.
+- Live API authorization: six checks returned HTTP 401 for missing and invalid bearer tokens across all three regions.
+- Kubernetes manifest dry-run validation: PASS.
+- Git working tree was clean after the verified deployment commit.
+
+### Limitations / Not Yet Verified
+- Valid bearer-token authorization and successful protected writes have not been tested live.
+- Stale fencing-token rejection against the live database has not been tested in this validation.
+- All three regional APIs currently connect through the same Frankfurt relay to the Singapore PostgreSQL primary; independent regional database paths and failover are not demonstrated.
+- Vault is using in-memory development storage and is not production-ready.
