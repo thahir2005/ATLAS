@@ -3,6 +3,8 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -50,5 +52,21 @@ func TestDatabaseHealthWithoutPool(t *testing.T) {
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected status %d, got %d", http.StatusServiceUnavailable, rec.Code)
+	}
+}
+
+func TestReadVaultCredentialsIncludesFencingToken(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db-creds")
+	content := "username=atlas_app\npassword=test-password\nenvironment=test\nfencing_admin_token=test-fencing-token\n"
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	credentials, err := readVaultCredentials(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if credentials.FencingAdminToken != "test-fencing-token" {
+		t.Fatal("fencing admin token was not parsed correctly")
 	}
 }
