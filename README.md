@@ -9,6 +9,17 @@ The project simulates three regions — Mumbai, Singapore, and Frankfurt — usi
 
 > **Project status:** Functional infrastructure simulation and engineering portfolio project. Includes tested controller logic, incident lifecycle persistence, failure experiments, regional API deployments, and automated validation workflows. It is not a production-ready geographically distributed system.
 
+## Portfolio Quick Links
+
+- [Release Candidate and Validation Summary](docs/RELEASE_CANDIDATE.md)
+- [Architecture and Final Validation Evidence](docs/FINAL_VALIDATION.md)
+- [Incident Response Runbook](docs/runbooks/01-incident-response.md)
+- [PostgreSQL Recovery Runbook](docs/runbooks/02-postgresql-recovery.md)
+- [Kubernetes Operations Runbook](docs/runbooks/03-kubernetes-operations.md)
+- [Regional API Demo](#reproducible-regional-api-demo)
+- [Failure Experiments](experiments/failures/)
+
+
 ---
 
 ## Architecture
