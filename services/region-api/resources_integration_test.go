@@ -289,98 +289,98 @@ func TestConcurrentResourceWritesDuringFencingTransition(t *testing.T) {
 	const workers = 24
 	const writesPerWorker = 8
 
-	start := make(chan struct{})
-	var wg sync.WaitGroup
-	var success atomic.Int64
-	var rejected atomic.Int64
-	var unexpected atomic.Int64
+	runBatch := func(token int64, phase string) (int64, int64, int64) {
+		t.Helper()
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var accepted atomic.Int64
+		var rejected atomic.Int64
+		var unexpected atomic.Int64
+
+		for worker := 0; worker < workers; worker++ {
+			wg.Add(1)
+			go func(worker int) {
+				defer wg.Done()
+				<-start
+
+				for iteration := 0; iteration < writesPerWorker; iteration++ {
+					id := fmt.Sprintf("%s-%s-%d-%d",
+						runID, phase, worker, iteration)
+
+					body, _ := json.Marshal(map[string]any{
+						"id": id, "value": "concurrent-write", "token": token,
+					})
+					req := httptest.NewRequest(http.MethodPost, "/resources",
+						bytes.NewReader(body))
+					req.Header.Set("Authorization", "Bearer integration-test-secret")
+					req.Header.Set("Content-Type", "application/json")
+
+					rec := httptest.NewRecorder()
+					resourcesHandler(rec, req)
+
+					switch rec.Code {
+					case http.StatusCreated:
+						accepted.Add(1)
+					case http.StatusConflict:
+						rejected.Add(1)
+					default:
+						unexpected.Add(1)
+						t.Errorf("%s: unexpected HTTP %d: %s",
+							phase, rec.Code, rec.Body.String())
+					}
+				}
+			}(worker)
+		}
+
+		close(start)
+		wg.Wait()
+		return accepted.Load(), rejected.Load(), unexpected.Load()
+	}
 
 	started := time.Now()
 
-	for worker := 0; worker < workers; worker++ {
-		wg.Add(1)
-		go func(worker int) {
-			defer wg.Done()
-			<-start
-
-			for iteration := 0; iteration < writesPerWorker; iteration++ {
-				id := fmt.Sprintf("%s-%d-%d", runID, worker, iteration)
-
-				body, _ := json.Marshal(map[string]any{
-					"id": id, "value": "concurrent-write", "token": oldToken,
-				})
-				req := httptest.NewRequest(http.MethodPost, "/resources",
-					bytes.NewReader(body))
-				req.Header.Set("Authorization", "Bearer integration-test-secret")
-				req.Header.Set("Content-Type", "application/json")
-
-				rec := httptest.NewRecorder()
-				resourcesHandler(rec, req)
-
-				switch rec.Code {
-				case http.StatusCreated:
-					success.Add(1)
-				case http.StatusConflict:
-					rejected.Add(1)
-				default:
-					unexpected.Add(1)
-					t.Logf("unexpected response %d: %s", rec.Code, rec.Body.String())
-				}
-			}
-		}(worker)
+	// Phase 1: all concurrent writes use the currently valid token.
+	accepted, rejected, unexpected := runBatch(oldToken, "before-transition")
+	expected := int64(workers * writesPerWorker)
+	if accepted != expected || rejected != 0 || unexpected != 0 {
+		t.Fatalf("before transition: accepted=%d rejected=%d unexpected=%d; expected %d accepted",
+			accepted, rejected, unexpected, expected)
 	}
 
-	close(start)
-
-	// Advance the authoritative token while the workload is running.
+	// Phase 2: advance the authoritative token, then replay old-token writes.
 	if err := store.AdvanceToken(ctx, newToken); err != nil {
-		t.Fatalf("advance token during workload: %v", err)
+		t.Fatalf("advance token during transition: %v", err)
 	}
 
-	wg.Wait()
-	elapsed := time.Since(started)
-	total := int64(workers * writesPerWorker)
+	acceptedAfter, rejectedAfter, unexpectedAfter :=
+		runBatch(oldToken, "after-transition")
 
-	t.Logf("Concurrent workload: workers=%d requests=%d duration=%s",
-		workers, total, elapsed)
-	t.Logf("Accepted=%d stale_rejected=%d unexpected=%d",
-		success.Load(), rejected.Load(), unexpected.Load())
-
-	if unexpected.Load() != 0 {
-		t.Fatalf("unexpected HTTP responses: %d", unexpected.Load())
+	if acceptedAfter != 0 || rejectedAfter != expected || unexpectedAfter != 0 {
+		t.Fatalf("after transition: accepted=%d rejected=%d unexpected=%d; expected %d stale rejections",
+			acceptedAfter, rejectedAfter, unexpectedAfter, expected)
 	}
 
-	// Once the new token is installed, every old-token write must be rejected.
+	// Verify the new token remains valid.
 	body, _ := json.Marshal(map[string]any{
-		"id":    runID + "-post-transition",
-		"value": "must-be-rejected",
-		"token": oldToken,
+		"id": runID + "-current-token", "value": "accepted", "token": newToken,
 	})
 	req := httptest.NewRequest(http.MethodPost, "/resources", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer integration-test-secret")
+	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
-	resourcesHandler(rec, req)
-
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("old token after transition: expected 409, got %d: %s",
-			rec.Code, rec.Body.String())
-	}
-
-	// Verify the current fencing token can still write successfully.
-	body, _ = json.Marshal(map[string]any{
-		"id":    runID + "-current-token",
-		"value": "accepted",
-		"token": newToken,
-	})
-	req = httptest.NewRequest(http.MethodPost, "/resources", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer integration-test-secret")
-	rec = httptest.NewRecorder()
 	resourcesHandler(rec, req)
 
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("current token: expected 201, got %d: %s",
 			rec.Code, rec.Body.String())
 	}
+
+	t.Logf("Concurrent fencing test: workers=%d writes_per_phase=%d duration=%s",
+		workers, expected, time.Since(started))
+	t.Logf("Before transition: accepted=%d rejected=%d", accepted, rejected)
+	t.Logf("After transition: accepted=%d stale_rejected=%d",
+		acceptedAfter, rejectedAfter)
 }
 
 // TestRegionalRecoveryAfterServerAndDatabasePoolRestart verifies that
