@@ -1,159 +1,168 @@
 # ATLAS
-## Autonomous Multi-Region Disaster Evacuation Engine
+### Reliability Engineering & Multi-Region Infrastructure Simulation
 
-ATLAS is a distributed-infrastructure engineering project that explores how a multi-region system can detect failures, maintain leadership coordination, monitor database health, and make controlled recovery decisions.
+**Observe failures. Coordinate recovery. Protect system integrity.**
 
-It simulates three regions — Mumbai, Singapore, and Frankfurt — using Linux network namespaces, BGP routing, etcd consensus, PostgreSQL replication, Go services, and a Prometheus/Grafana observability stack.
+ATLAS is a distributed-infrastructure engineering project exploring how regional infrastructure can be monitored, how failures can be classified, and how recovery decisions can be coordinated safely.
 
-> Project status: Working infrastructure simulation with tested failure-detection, database-replication, monitoring, and recovery-decision workflows.
+The project simulates three regions — Mumbai, Singapore, and Frankfurt — using Go services, Linux networking, FRRouting/eBGP, etcd coordination, PostgreSQL replication, Kubernetes, GitOps, and Prometheus-based observability.
+
+> **Project status:** Functional infrastructure simulation and engineering portfolio project. Includes tested controller logic, incident lifecycle persistence, failure experiments, regional API deployments, and automated validation workflows. It is not a production-ready geographically distributed system.
+
+---
 
 ## Architecture
 
-                    ATLAS INFRASTRUCTURE
+    Simulated Regional Infrastructure
+       Mumbai (ASN 65001) <--eBGP--> Singapore (ASN 65002)
+             ^                              ^
+             |                              |
+             +---------- Frankfurt --------+
 
-    +-------------+       eBGP       +-------------+
-    |   MUMBAI    |<---------------->|  SINGAPORE  |
-    |  ASN 65001  |                  |  ASN 65002  |
-    +-------------+                  +-------------+
-           ^                                |
-           |                                |
-           | eBGP                           | eBGP
-           |                                |
-           |        +-------------+         |
-           +------->|  FRANKFURT  |<--------+
-                    |  ASN 65003  |
-                    +-------------+
+    ATLAS Control Plane
+       Health and Telemetry Observation
+                    |
+                    v
+       Go Intelligence Controller
+                    |
+             +------+------+
+             |             |
+             v             v
+       Recovery Gate   Incident Manager
+             |
+             v
+       etcd Leases and Coordination
 
-                 ATLAS CONTROL PLANE
+    Database Layer
+       PostgreSQL Primary
+          |           |
+          v           v
+       Mumbai      Frankfurt
+       Standby      Standby
+       (async replication)
 
-    +----------------------+ 
-    | Health Observation   |
-    +----------+-----------+
-               |
-               v
-    +----------------------+
-    | Go Intelligence      |
-    | Controller           |
-    +----------+-----------+
-               |
-               v
-    +----------------------+
-    | Recovery Decision    |
-    | Engine               |
-    +----------+-----------+
-               |
-               v
-    +----------------------+
-    | etcd Consensus       |
-    | Leases and Fencing   |
-    +----------------------+
+    Observability
+       Prometheus --> Alertmanager
+            |
+            v
+          Grafana
 
-                 DATABASE LAYER
-
-    +----------------------+
-    | Singapore PostgreSQL |
-    | Primary              |
-    +----------+-----------+
-               |
-         Async streaming
-          replication
-          /         \
-         v           v
-    +----------+  +----------+
-    | Mumbai   |  | Frankfurt|
-    | Standby  |  | Standby  |
-    +----------+  +----------+
-
-                 OBSERVABILITY
-
-    +----------------------+       +----------------------+
-    | Prometheus           |------>| Grafana              |
-    | Metrics and Alerts   |       | Dashboard            |
-    +----------------------+       +----------------------+
+The diagram describes the intended logical topology. All three simulated regions currently share one physical development environment; this is not independent geographic infrastructure.
 
 ## Technology Stack
 
 | Area | Technologies |
 |---|---|
+| Backend and control plane | Go |
 | Operating environment | macOS, Colima, Ubuntu |
 | Networking | Linux network namespaces, veth, IP routing |
-| Dynamic routing | FRRouting, eBGP, BGP |
-| Consensus | etcd, leases, leadership coordination |
+| Dynamic routing | FRRouting, BGP, eBGP |
+| Coordination | etcd, leases, fencing tokens |
 | Database | PostgreSQL 16, physical streaming replication |
-| Backend | Go |
-| Database observation | pgx, PostgreSQL monitoring |
-| Metrics | Prometheus |
-| Dashboards | Grafana |
-| Testing | Go unit tests, race detector, failure experiments |
+| Regional APIs | Go HTTP services |
+| Containerization | Docker, Docker Compose |
+| Orchestration | Kubernetes, Kind |
+| GitOps | Argo CD |
+| Policy enforcement | Kyverno |
+| Secrets integration | Vault Agent |
+| Observability | Prometheus, Grafana, Alertmanager |
+| Security and supply chain | Trivy, SBOM, Cosign |
+| Testing | Go tests, race detector, integration tests, failure experiments |
 
-## Regional Topology
-
-| Region | Loopback address | ASN | Database role |
-|---|---|---:|---|
-| Mumbai | 10.10.1.1 | 65001 | Standby |
-| Singapore | 10.10.2.1 | 65002 | Primary |
-| Frankfurt | 10.10.3.1 | 65003 | Standby |
-
-The three regions are connected using a full-mesh eBGP topology.
-
-## Key Engineering Features
+## Key Engineering Areas
 
 ### 1. Regional Networking
 
-- Linux network namespace-based regional isolation.
-- Full-mesh point-to-point connectivity.
+- Linux network namespace-based regional simulation.
+- Point-to-point connectivity and IP routing.
 - FRRouting and eBGP dynamic routing.
-- Regional route observation and failure experiments.
+- BGP peer observation and controlled routing failure experiments.
 
 ### 2. Consensus and Leadership Coordination
 
-- Three-member etcd cluster.
-- Lease-based leadership coordination.
+- etcd-based leadership coordination.
+- Lease-based ownership.
 - Monotonically increasing fencing tokens.
 - Stale leadership write rejection in the etcd demonstration.
 
 ### 3. Database Replication and Recovery
 
 - PostgreSQL physical streaming replication.
-- One primary and two standby instances.
-- Replication health observation.
-- Controlled database promotion and reparenting experiments.
-- Database health and replication-state classification.
+- Primary and standby role observation.
+- Replication health classification.
+- Controlled promotion and reparenting experiments.
+- Separate application health and database health signals.
 
 ### 4. Go Intelligence Controller
 
-- Regional application health observation.
+- Concurrent infrastructure observations.
+- Regional application health checks.
 - BGP peer monitoring.
 - PostgreSQL health observation.
-- Concurrent monitoring operations.
 - Recovery decision generation.
-- Explicit separation of application and database health.
+- Recovery safety gates.
+- Human-review-oriented incident workflows.
 
-### 5. Observability
+### 5. Incident Lifecycle and Persistent State
+
+- Incident opening, acknowledgement, and resolution.
+- Persistent incident state.
+- Cross-process write serialization using POSIX advisory file locks.
+- Reload-before-mutate behavior to avoid lost updates between local processes.
+- Subprocess integration tests validating concurrent writers.
+
+**Scope:** The incident store's file lock is intended for supported local POSIX filesystems. It is not a distributed lock or cross-host coordination mechanism.
+
+### 6. Observability and SLO Engineering
 
 - Prometheus metrics collection.
-- Application, BGP, and database monitoring.
-- Critical and warning alert rules.
+- Application, routing, and database monitoring.
+- Warning and critical alert rules.
 - Grafana dashboard provisioning.
-- Controlled application and database failure alerting.
+- SLO reporting and quality-gate workflows.
+
+SLO reports must be interpreted according to their evidence source. Synthetic fixtures and sampled telemetry are validation tools, not proof of sustained production availability or a contractual SLA.
+
+### 7. Kubernetes and GitOps
+
+- Regional API Kubernetes deployments.
+- Health probes and resource configuration.
+- Argo CD-based GitOps delivery.
+- Kyverno policy integration.
+- Vault Agent injection configuration.
+- Pinned container image references.
+
+### 8. Container Supply-Chain Security
+
+The image publishing workflow includes:
+
+- Automated Go validation.
+- Multi-architecture container image builds.
+- Trivy vulnerability scanning.
+- CycloneDX SBOM generation.
+- Cosign image signing.
+- GitOps manifest image updates.
+
+These controls improve build traceability and artifact integrity; they do not by themselves establish complete production security.
 
 ## Recovery Decision Model
 
-ATLAS evaluates observed infrastructure health and produces recovery decisions.
+ATLAS separates observation, decision-making, and recovery authorization.
 
-Examples demonstrated in the project:
-
-| Observed condition | Recovery decision |
+| Observed condition | Controller behavior |
 |---|---|
-| All monitored components healthy | CONTINUE_MONITORING |
-| Application degraded | INVESTIGATE_APPLICATION |
-| Database unavailable | Database investigation |
+| Components healthy | Continue monitoring |
+| Application degraded | Investigate application |
+| Database unavailable | Investigate database |
+| Recovery conditions uncertain | Block recovery or request human review |
 
-The controller is designed to support human-reviewed recovery decisions. Automatic failover remains disabled in the current monitoring experiments.
+The recovery gate is advisory. A recovery recommendation is not permission to perform a destructive operation.
+
+**Automatic database failover is disabled. Human approval remains required.**
 
 ## Failure Experiments
 
-The project includes 14 documented failure experiments.
+The repository contains documented failure experiments covering:
 
 | Experiment | Description |
 |---:|---|
@@ -172,94 +181,41 @@ The project includes 14 documented failure experiments.
 | 13 | PostgreSQL database failure alerting |
 | 14 | Recovery decision validation |
 
-Experiment reports and supporting evidence are stored in `experiments/`.
+Additional experiments and benchmarks are maintained in `experiments/`.
 
-## Observability Dashboard
+## CI and Validation
 
-Grafana dashboard:
+GitHub Actions workflows provide automated validation for the project.
 
-**ATLAS - Multi-Region Observability**
+| Workflow | Purpose |
+|---|---|
+| CI | Go tests, integration checks, race detection, static analysis |
+| Container publishing | Image build, vulnerability scan, SBOM, signing |
+| SLO reporting | Deterministic SLO validation and report artifact |
 
-Local dashboard URL:
+### Run locally
 
-http://localhost:3000/d/atlas-overview/atlas-multi-region-observability
+Run the Go test suite:
 
-The dashboard includes:
+    go test ./... -count=1 -p 1
 
-- Application health by region.
-- Application response latency.
-- BGP peer status.
-- Established BGP peer counts.
-- Database availability.
-- Primary database replication lag.
-- Recovery decisions.
-- Prometheus scrape health.
-
-Prometheus and Grafana configuration files are maintained in `observability/`.
-
-## Validation
-
-Run Go unit tests:
-
-    go test ./...
-
-Run the race detector:
+Run race detection:
 
     go test -race ./...
 
-Validate the observability deployment script:
+Run static analysis:
+
+    go vet ./...
+
+Check patch formatting:
+
+    git diff --check
+
+Validate the observability deployment script syntax:
 
     bash -n scripts/deploy-observability.sh
 
-Deploy the observability configuration in the configured Colima environment:
-
-    ./scripts/deploy-observability.sh
-
-## Repository Structure
-
-    atlas/
-    ├── architecture/
-    ├── infra/
-    │   ├── network/
-    │   ├── regions/
-    │   ├── consensus/
-    │   └── database/
-    ├── controller/
-    │   ├── cmd/
-    │   └── internal/
-    ├── services/
-    ├── experiments/
-    │   ├── failures/
-    │   └── benchmarks/
-    ├── observability/
-    │   ├── prometheus/
-    │   └── grafana/
-    ├── docs/
-    │   ├── adr/
-    │   └── runbooks/
-    ├── scripts/
-    ├── build/
-    ├── go.mod
-    └── README.md
-
-## Important Limitations
-
-This is an infrastructure simulation and engineering portfolio project, not a production-ready geographically distributed deployment.
-
-- All three simulated regions currently run inside one Colima VM on one physical Mac.
-- They do not represent independent physical or geographic failure domains.
-- PostgreSQL replication is asynchronous; zero data loss is not guaranteed.
-- The etcd fencing demonstration protects etcd writes; it does not automatically fence PostgreSQL or arbitrary external resources.
-- Controlled failure experiments demonstrate detection and recovery behavior, not production-grade disaster recovery guarantees.
-- Automatic database failover is not enabled in the current observability experiments.
-
-## Project Goals
-
-The long-term goal is to evolve ATLAS into a more realistic distributed recovery platform with independently deployed regions, stronger resource-side fencing, measurable recovery objectives, and comprehensive failure testing.
-
----
-
-**ATLAS — Observe failures. Coordinate recovery. Protect system integrity.**
+Deploying observability changes the configured Colima environment. Review the script and environment before executing it.
 
 ## Reproducible Regional API Demo
 
@@ -271,9 +227,103 @@ Run the regional smoke test:
 
     ./scripts/validate-regional-apis.sh
 
-The validator checks API health and regional identity for Mumbai,
-Singapore, and Frankfurt. Database endpoint responses are reported
-separately and do not independently prove database connectivity.
+The validator checks API health and regional identity for Mumbai, Singapore, and Frankfurt. Database endpoint responses are reported separately and do not independently prove regional database connectivity.
 
-See [Regional API Demo](docs/REGIONAL_API_DEMO.md) for prerequisites,
-endpoints, troubleshooting, and validation boundaries.
+See [Regional API Demo](docs/REGIONAL_API_DEMO.md) for prerequisites, endpoints, troubleshooting, and validation boundaries.
+
+## Observability Dashboard
+
+**Dashboard:** ATLAS - Multi-Region Observability
+
+Local Grafana URL:
+
+http://localhost:3000/d/atlas-overview/atlas-multi-region-observability
+
+The dashboard is designed to display:
+
+- Application health by region.
+- Application response latency.
+- BGP peer status.
+- Established BGP peer counts.
+- Database availability.
+- Replication lag.
+- Recovery decisions.
+- Prometheus scrape health.
+
+Prometheus and Grafana configuration files are maintained in `observability/`.
+
+## Operational Documentation
+
+Runbooks are maintained in `docs/runbooks/`.
+
+- [Incident Response](docs/runbooks/01-incident-response.md)
+- [PostgreSQL Recovery](docs/runbooks/02-postgresql-recovery.md)
+- [Kubernetes Operations](docs/runbooks/03-kubernetes-operations.md)
+
+Additional project documentation:
+
+- [Final Validation Evidence](docs/FINAL_VALIDATION.md)
+- [SLO Documentation](docs/SLO.md)
+- [Regional API Demo](docs/REGIONAL_API_DEMO.md)
+- [Architecture Decision Records](docs/adr/)
+
+## Repository Structure
+
+    atlas/
+    ├── architecture/
+    ├── controller/
+    │   ├── cmd/
+    │   └── internal/
+    ├── services/
+    ├── infra/
+    │   ├── network/
+    │   ├── regions/
+    │   ├── consensus/
+    │   └── database/
+    ├── gitops/
+    ├── experiments/
+    │   ├── failures/
+    │   └── benchmarks/
+    ├── observability/
+    │   ├── prometheus/
+    │   └── grafana/
+    ├── docs/
+    │   ├── adr/
+    │   └── runbooks/
+    ├── scripts/
+    ├── build/
+    ├── .github/
+    │   └── workflows/
+    ├── compose.yaml
+    ├── go.mod
+    └── README.md
+
+## Important Limitations
+
+ATLAS is an infrastructure simulation and engineering portfolio project, not a production-ready geographically distributed deployment.
+
+- All three simulated regions currently run inside one Colima VM on one physical Mac.
+- They do not represent independent physical or geographic failure domains.
+- PostgreSQL replication is asynchronous; zero data loss is not guaranteed.
+- The etcd fencing demonstration protects etcd writes; it does not automatically fence PostgreSQL or arbitrary external resources.
+- The incident store's POSIX file lock does not provide distributed cross-host consistency.
+- Vault is configured in development mode and is not a production secrets deployment.
+- Shared regional database relay paths do not demonstrate independent regional database connectivity.
+- SLO fixtures and sampled telemetry do not prove continuous production availability.
+- Recovery decisions require human review; automatic database failover is not enabled.
+- Failure experiments demonstrate selected behaviors, not production disaster-recovery guarantees.
+
+## Project Roadmap
+
+The next engineering milestones are:
+
+- Independent regional deployment environments.
+- Resource-side database fencing.
+- Stronger secrets management and production Vault configuration.
+- Measured recovery objectives backed by longer-running telemetry.
+- Independent regional database paths and failure validation.
+- More comprehensive restore and disaster-recovery testing.
+
+---
+
+**ATLAS — Observe failures. Coordinate recovery. Protect system integrity.**
