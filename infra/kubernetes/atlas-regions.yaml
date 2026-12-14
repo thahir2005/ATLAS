@@ -48,7 +48,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: regional-api
-          image: ghcr.io/thahir2005/atlas-region-api:sha-31e68b377560a8ee2fb6fe17de06e478e6f45d0c
+          image: ghcr.io/thahir2005/atlas-region-api:sha-0c19c3cc8b8b6cfec3ef749ff54ff73d77b90938
           imagePullPolicy: IfNotPresent
           args: ["--listen=:8080", "--region=Mumbai"]
           env:
@@ -146,7 +146,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: regional-api
-          image: ghcr.io/thahir2005/atlas-region-api:sha-31e68b377560a8ee2fb6fe17de06e478e6f45d0c
+          image: ghcr.io/thahir2005/atlas-region-api:sha-0c19c3cc8b8b6cfec3ef749ff54ff73d77b90938
           imagePullPolicy: IfNotPresent
           args: ["--listen=:8080", "--region=Singapore"]
           env:
@@ -244,7 +244,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: regional-api
-          image: ghcr.io/thahir2005/atlas-region-api:sha-31e68b377560a8ee2fb6fe17de06e478e6f45d0c
+          image: ghcr.io/thahir2005/atlas-region-api:sha-0c19c3cc8b8b6cfec3ef749ff54ff73d77b90938
           imagePullPolicy: IfNotPresent
           args: ["--listen=:8080", "--region=Frankfurt"]
           env:
