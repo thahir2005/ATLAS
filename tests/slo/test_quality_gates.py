@@ -36,13 +36,21 @@ class PrometheusMock(BaseHTTPRequestHandler):
                 value = "100"
 
                 if operation == "avg_over_time":
-                    value = "1"
+                    value = (
+                        "0.9"
+                        if self.scenario == "degraded"
+                        and region == "Mumbai"
+                        else "1"
+                    )
 
                 elif operation == "min_over_time":
                     value = (
                         "-1"
                         if self.scenario == "unknown"
                         and metric == "atlas_database_up"
+                        and region == "Mumbai"
+                        else "0"
+                        if self.scenario == "degraded"
                         and region == "Mumbai"
                         else "1"
                     )
@@ -122,6 +130,21 @@ class SLOQualityGateTests(unittest.TestCase):
         result = self.run_report("unknown")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("unknown metric values", result.stdout)
+
+    def test_degraded_region_fails(self):
+        result = self.run_report("degraded")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("90.0000%", result.stdout)
+        self.assertIn("availability 90.00%", result.stdout)
+        self.assertIn("below 99.00%", result.stdout)
+
+    def test_recovery_restores_healthy_metrics(self):
+        result = self.run_report("recovered")
+        self.assertEqual(
+            result.returncode, 0,
+            result.stdout + result.stderr
+        )
+        self.assertIn("All regional metric checks passed.", result.stdout)
 
 
 if __name__ == "__main__":
